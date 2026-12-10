@@ -54,7 +54,7 @@ export default {
       const text = csv(rows);
       mount(el.raw, h('div', { class: 'row' }, button(`원자료 CSV 내려받기 (${fmt.int(b.c.length)}행)`, () => download(`${sym}_${S.interval}_${S.range}_ohlcv.csv`, text, 'text/csv;charset=utf-8')), button('복사', () => copyText(text)), h('span', { class: 'muted' }, size(text))),
         note(`받은 봉 전체(${fmt.bar(b.t[0], b.gmtoffset, intraday)} ~ ${fmt.bar(b.t[b.t.length - 1], b.gmtoffset, intraday)})의 시가·고가·저가·종가·거래량입니다. 시각은 거래소 현지 시각입니다. 가격은 액면분할만 반영한 값이고, `,
-          hasAdj ? 'adjclose 열은 배당까지 반영한 수정 종가입니다.' : '이 봉 간격에는 배당까지 반영한 수정 종가(adjclose)가 없어 넣지 않았습니다.', b.droppedBars ? ` 값이 빠진 봉 ${b.droppedBars}개는 뺐습니다.` : '', ' 출처: 웹 체험판(가상자산은 바이낸스·업비트의 실제 시세, 예시 종목은 지어낸 값).'));
+          hasAdj ? 'adjclose 열은 배당까지 반영한 수정 종가입니다.' : '이 봉 간격에는 배당까지 반영한 수정 종가(adjclose)가 없어 넣지 않았습니다.', b.droppedBars ? ` 값이 빠진 봉 ${b.droppedBars}개는 뺐습니다.` : '', ' 출처: 웹 체험판(가상자산은 바이낸스·빗썸의 실제 시세, 예시 종목은 지어낸 값).'));
     };
     const drawTpl = () => mount(el.tpl, TEMPLATES.map(([title, make]) => { const q = make(info()), all = `${q}\n\n--- 자료 (${FORMS.find((x) => x[0] === form)[1]}) ---\n${form === 'csv' ? `${snap.summary.about.join('\n')}\n\n` : ''}${current()}`;
       return h('div', { class: 'step' }, h('h4', null, title), h('pre', { class: 'code', style: { whiteSpace: 'pre-wrap', maxHeight: '150px' } }, q),

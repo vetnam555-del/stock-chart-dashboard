@@ -125,7 +125,7 @@ const FEATURES = [
 const STATE = { ok: ['good', '●', '됨'], part: ['warning', '◐', '일부만 됨'], no: ['critical', '○', '안 됨'] };
 const VIEW_NAME = { chart: '차트', verdict: '종합 판단', scanner: '브리핑·스캐너', heatmap: '히트맵', backtest: '백테스트', signals: '신호 검증', performance: '성과·위험', valuation: '가치평가', targets: '예상 가격', portfolio: '포트폴리오', options: '옵션', orderbook: '호가·모의매매', journal: '일지·점검표', macro: '거시 지표', export: 'AI 내보내기' };
 
-const TRIAL = '지금 보시는 것은 웹 체험판입니다. 아래 안내는 내려받아 쓰는 판을 기준으로 적은 것이라, 실제 주식 시세·뉴스·공시·경제 일정처럼 체험판에 없는 기능도 나옵니다. 체험판의 가상자산 시세는 바이낸스와 업비트, 환율은 유럽중앙은행 기준환율, 금리와 경제 통계는 이 페이지를 만든 날의 공식 통계입니다.';
+const TRIAL = '지금 보시는 것은 웹 체험판입니다. 아래 안내는 내려받아 쓰는 판을 기준으로 적은 것이라, 실제 주식 시세·뉴스·공시·경제 일정처럼 체험판에 없는 기능도 나옵니다. 체험판의 가상자산 시세는 바이낸스와 빗썸, 환율은 유럽중앙은행 기준환율, 금리와 경제 통계는 이 페이지를 만든 날의 공식 통계입니다.';
 const lines = (list) => h('div', { class: 'lines' }, list.map((x) => h('div', null, x)));
 const items = (...list) => h('ul', { class: 'says' }, list.map((x) => h('li', null, x)));
 

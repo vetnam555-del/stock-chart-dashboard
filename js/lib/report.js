@@ -328,7 +328,7 @@ export function buildReport({ now = Date.now(), rows = [], failed = [], idx, mac
 
   const p = (x) => String(x).padStart(2, '0');
   return { at: now, day, title: `하루 보고서 · ${day} (${OW.weekdayKo(day)})`, stamp: `${p(d.getHours())}:${p(d.getMinutes())}에 만듦(이 컴퓨터 시각) · 관심 종목 ${rows.length}개 · 일봉 기준`, sections: S, waiting: S.some((x) => x.wait), missing, ownMissing: own.lost,
-    foot: ['자료: 웹 체험판. 가상자산은 바이낸스·업비트의 실제 시세이고, 이름에 예시가 붙은 종목과 지수는 지어낸 값입니다.', '정해진 규칙으로 정리한 분석 자료이며 투자 권유가 아닙니다.'] };
+    foot: ['자료: 웹 체험판. 가상자산은 바이낸스·빗썸의 실제 시세이고, 이름에 예시가 붙은 종목과 지수는 지어낸 값입니다.', '정해진 규칙으로 정리한 분석 자료이며 투자 권유가 아닙니다.'] };
 }
 const partText = (x) => (typeof x === 'string' ? x : x.sym ? (x.name && x.name !== x.sym ? `${x.name} (${x.sym})` : x.sym) : x.tag ? `[${x.tag}]` : 'v' in x ? fmt.spct(x.v, x.d == null ? 2 : x.d) : x.text || '');
 export const lineText = (l) => l.parts.map(partText).join('').replace(/\s+/g, ' ').trim();

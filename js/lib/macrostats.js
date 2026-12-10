@@ -184,7 +184,7 @@ export function yearMeanOfQuarters(points, year) {
 const ZONES = { '^KS11': 'Asia/Seoul', '^KQ11': 'Asia/Seoul', '^N225': 'Asia/Tokyo', '^HSI': 'Asia/Hong_Kong', '^TWII': 'Asia/Taipei', '^STOXX50E': 'Europe/Berlin' };
 export function zoneOf(symbol) {
   const s = String(symbol || '').toUpperCase();
-  return ZONES[s] || (/=X$/.test(s) ? 'Europe/London' : /\.(SS|SZ)$/.test(s) ? 'Asia/Shanghai' : /\.(KS|KQ)$/.test(s) ? 'Asia/Seoul' : /-(USD|USDT|KRW)$/.test(s) ? 'UTC' : 'America/New_York');
+  return ZONES[s] || (/=X$/.test(s) ? 'Europe/London' : /\.(SS|SZ)$/.test(s) ? 'Asia/Shanghai' : /\.(KS|KQ)$/.test(s) ? 'Asia/Seoul' : /-KRW$/.test(s) ? 'Asia/Seoul' : /-(USD|USDT)$/.test(s) ? 'UTC' : 'America/New_York');
 }
 // 일봉 시각들(세계시 초) → 그 시장 날짜의 0시(세계시처럼 읽는 초). fmt.date 나 그림의 시간축에 시차 없이 그대로 넣는다.
 export function localDays(symbol, t) {

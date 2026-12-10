@@ -10,7 +10,7 @@ import { COINS, quoteOf, compareCoin, tetherPremium, fxOf } from '../lib/premium
 // every: 호가를 새로 받는 간격(ms) · keep: 대시보드 서버가 같은 호가를 다시 쓰는 시간(초) · far: 대시보드 서버가 다녀오는 곳 · shares: 한 주 단위로만 사고파는 주식
 const EX = {
   binance: { name: '바이낸스', far: '거래소', quote: 'USDT', ccy: 'USD', fee: 0.1, defQuote: 1000, every: 2500, keep: 0.8, pairs: [['BTCUSDT', 'BTC/USDT'], ['ETHUSDT', 'ETH/USDT'], ['SOLUSDT', 'SOL/USDT'], ['XRPUSDT', 'XRP/USDT'], ['BNBUSDT', 'BNB/USDT']] },
-  upbit: { name: '업비트', far: '거래소', quote: 'KRW', ccy: 'KRW', fee: 0.05, defQuote: 1000000, every: 2500, keep: 0.8, pairs: [['KRW-BTC', 'BTC/KRW'], ['KRW-ETH', 'ETH/KRW'], ['KRW-XRP', 'XRP/KRW'], ['KRW-SOL', 'SOL/KRW']] },
+  upbit: { name: '빗썸', far: '거래소', quote: 'KRW', ccy: 'KRW', fee: 0.25, defQuote: 1000000, every: 2500, keep: 0.8, pairs: [['KRW-BTC', 'BTC/KRW'], ['KRW-ETH', 'ETH/KRW'], ['KRW-XRP', 'XRP/KRW'], ['KRW-SOL', 'SOL/KRW']] },
   // 한국 주식: 종목은 목록에서 고르지 않고 여섯 자리 코드(글자가 섞이기도 함: 0193W0)로 넣는다. 가격은 원, 수량은 주. 비공식 주소라 3초보다 자주 받지 않는다.
   krx: { name: '한국 주식(예시)', far: '체험판 자료', quote: '원', ccy: 'KRW', fee: 0.015, defQuote: 1000000, every: 3000, keep: 1.5, shares: true, pairs: [] },
 };
@@ -135,13 +135,13 @@ function compareCard(isPaused) {
   let alive = true, busy = false, doneAt = 0, gotAt = 0, wait = COMPARE_EVERY, last = null, fxItem = null, fxErr = '', fxBusy = false;   // doneAt: 마지막으로 물어본 때, gotAt: 그 가운데 값이 하나라도 온 때. last: 마지막으로 받은 호가 { got, usdt, now, errs }, fxItem: 환율 시세(못 받으면 앞의 것을 그 시각과 함께 계속 쓴다)
   const status = h('span', { class: 'muted' }), top = h('div', { class: 'stats' }), why = h('div'), pct = (v) => (isNum(v) ? chg(Math.round(v * 1e4) / 1e4 || 0, 2) : '-'), bp = (v) => (isNum(v) ? `${fmt.num(v, 2)}bp` : '-');
   const tbl = table({ rows: COINS.map(([coin, name]) => ({ coin, name })), columns: [{ key: 'coin', label: '코인', render: (r) => h('span', null, r.coin, ' ', h('span', { class: 'muted' }, r.name)) },
-    { key: 'byFx', label: '차이 (환율 기준)', title: '업비트 값 ÷ (바이낸스 값 × 환율) − 1. 흔히 김치 프리미엄이라고 부르는 값', align: 'r', render: (r) => pct(r.byFx) },
-    { key: 'byTether', label: '차이 (테더 기준)', title: '업비트 값 ÷ (바이낸스 값 × 업비트의 테더 값) − 1', align: 'r', render: (r) => pct(r.byTether) },
+    { key: 'byFx', label: '차이 (환율 기준)', title: '빗썸 값 ÷ (바이낸스 값 × 환율) − 1. 흔히 김치 프리미엄이라고 부르는 값', align: 'r', render: (r) => pct(r.byFx) },
+    { key: 'byTether', label: '차이 (테더 기준)', title: '빗썸 값 ÷ (바이낸스 값 × 빗썸의 테더 값) − 1', align: 'r', render: (r) => pct(r.byTether) },
     { key: 'binance', label: '바이낸스 (USDT)', title: '매수·매도 호가의 중간값', align: 'r', render: (r) => fmt.price(r.binance, 'USD') }, { key: 'inWon', label: '바이낸스를 환율로 바꾼 값 (원)', align: 'r', render: (r) => fmt.price(r.inWon, 'KRW') },
-    { key: 'upbit', label: '업비트 (원)', title: '매수·매도 호가의 중간값', align: 'r', render: (r) => fmt.price(r.upbit, 'KRW') },
-    { key: 'spreadB', label: '호가 차이 (바이낸스)', align: 'r', render: (r) => bp(r.spreadB) }, { key: 'spreadU', label: '호가 차이 (업비트)', align: 'r', render: (r) => bp(r.spreadU) }] });
-  const el = card(head('거래소 비교', '바이낸스와 업비트의 같은 코인'), top, status, tbl, why,
-    note("'환율 기준'은 업비트 값 ÷ (바이낸스 값 × 환율) − 1이며, 흔히 김치 프리미엄이라고 부르는 값입니다. 테더(USDT)를 1달러로 보고 셈합니다. '테더 기준'은 환율 대신 업비트에서 실제로 거래되는 테더 값을 씁니다. 두 값이 다르면 그만큼은 코인이 아니라 테더에 붙은 웃돈입니다."),
+    { key: 'upbit', label: '빗썸 (원)', title: '매수·매도 호가의 중간값', align: 'r', render: (r) => fmt.price(r.upbit, 'KRW') },
+    { key: 'spreadB', label: '호가 차이 (바이낸스)', align: 'r', render: (r) => bp(r.spreadB) }, { key: 'spreadU', label: '호가 차이 (빗썸)', align: 'r', render: (r) => bp(r.spreadU) }] });
+  const el = card(head('거래소 비교', '바이낸스와 빗썸의 같은 코인'), top, status, tbl, why,
+    note("'환율 기준'은 빗썸 값 ÷ (바이낸스 값 × 환율) − 1이며, 흔히 김치 프리미엄이라고 부르는 값입니다. 테더(USDT)를 1달러로 보고 셈합니다. '테더 기준'은 환율 대신 빗썸에서 실제로 거래되는 테더 값을 씁니다. 두 값이 다르면 그만큼은 코인이 아니라 테더에 붙은 웃돈입니다."),
     note('환율은 외환 시장이 쉬는 주말과 휴일에 멈춥니다. 그동안의 환율 기준 차이는 멈춘 환율로 셈한 값입니다. 수수료, 보내는 데 걸리는 시간, 입출금 제한과 규정은 넣지 않았으니 이 차이만큼 벌 수 있다는 뜻이 아닙니다. 호가 차이는 가장 가까운 매도 호가와 매수 호가의 간격이고, 1bp는 0.01%입니다.'));
   const drawStatus = () => {
     const at = gotAt ? `${new Date(gotAt).toLocaleTimeString('ko-KR')}에 받은 값` : '', missed = doneAt > gotAt;   // missed: 마지막에는 아무 값도 오지 않았다
@@ -150,7 +150,7 @@ function compareCard(isPaused) {
   const draw = () => {
     const { got, usdt, now, errs } = last, fx = fxOf(fxItem, now), rows = COINS.map(([coin, name], i) => ({ coin, name, ...compareCoin({ b: got[i][0], u: got[i][1], usdt, fx: fx && fx.price, now }) }));
     const said = [...errs, fxErr && `환율: ${fxErr}`, ...rows.filter((r) => COMPARE_WHY[r.why]).map((r) => `${r.coin}: ${COMPARE_WHY[r.why]}`), ...['old', 'skew'].map((w) => [w, rows.filter((r) => r.whyTether === w).map((r) => r.coin)]).filter(([, c]) => c.length).map(([w, c]) => `${c.join('·')}의 테더 기준: ${w === 'old' ? '테더 값이 받은 지 오래됨' : '테더 값과 코인 값을 받은 시각이 벌어짐'}`)].filter(Boolean);
-    mount(top, stat('환율 (1달러)', fx ? `${fmt.price(fx.price, 'KRW/USD')}원` : '-', fx ? `${fmt.at(fx.at, 'Asia/Seoul')} 값(한국 시각)${fx.stopped ? ' · 멈춘 환율' : ''}` : fxErr ? '받지 못함' : '받는 중…'), stat('업비트의 테더 (1 USDT)', usdt ? `${fmt.num(usdt.mid, 1)}원` : '-', usdt ? '' : '받지 못함'), stat('테더에 붙은 웃돈', pct(tetherPremium(usdt, fx && fx.price)), '테더 값 ÷ 환율 − 1'));
+    mount(top, stat('환율 (1달러)', fx ? `${fmt.price(fx.price, 'KRW/USD')}원` : '-', fx ? `${fmt.at(fx.at, 'Asia/Seoul')} 값(한국 시각)${fx.stopped ? ' · 멈춘 환율' : ''}` : fxErr ? '받지 못함' : '받는 중…'), stat('빗썸의 테더 (1 USDT)', usdt ? `${fmt.num(usdt.mid, 1)}원` : '-', usdt ? '' : '받지 못함'), stat('테더에 붙은 웃돈', pct(tetherPremium(usdt, fx && fx.price)), '테더 값 ÷ 환율 − 1'));
     mount(why, said.length ? warn(`받지 못했거나 비워 둔 값: ${said.join(' · ')}`) : null); tbl.update(rows); drawStatus();
   };
   // 환율은 천천히 바뀌므로 호가가 기다리지 않게 따로 받는다(같은 환율은 1분 동안 다시 묻지 않는다)
@@ -224,7 +224,7 @@ export default {
           h('tbody', null, asks.slice(0, na).map((x, i) => row(x, ca[i], 'ask')).reverse(), none ? h('tr', null, h('td', { class: 'r b' }, '-'), h('td', { colspan: 2, class: 'muted' }, noneText)) : h('tr', null, h('td', { class: 'r b' }, px(m)), h('td', { colspan: 2, class: 'muted' }, `중간값 · 호가 차이 ${spreadText} (${spreadBp})`)), bids.slice(0, nb).map((x, i) => row(x, cb[i], 'bid')))),
         none && shares ? note(none === 'ask' ? '팔려는 주문이 없습니다. 하루에 오를 수 있는 가장 높은 값(상한가)까지 오르면 사려는 주문만 남아 이렇게 보이곤 합니다. 중간값과 호가 차이는 낼 수 없습니다.' : '사려는 주문이 없습니다. 하루에 내릴 수 있는 가장 낮은 값(하한가)까지 내리면 팔려는 주문만 남아 이렇게 보이곤 합니다. 중간값과 호가 차이는 낼 수 없습니다.') : null,
         shares ? note(`위쪽이 매도 호가, 아래쪽이 매수 호가입니다. 체험판 자료는 매수·매도 5단계씩만 줍니다(이번에 받은 것: 매도 ${asks.length}단계 · 매수 ${bids.length}단계). 그 바깥에 쌓인 호가는 여기서 보이지 않습니다.`)
-          : note(`위쪽이 매도 호가, 아래쪽이 매수 호가입니다. 사다리는 가까운 ${n}단계만 보여 주고, 깊이 그림과 모의 체결은 받은 ${bids.length}단계를 모두 씁니다.${st.ex === 'upbit' && st.depth > 30 ? ' 업비트는 30단계까지만 줍니다.' : ''}`),
+          : note(`위쪽이 매도 호가, 아래쪽이 매수 호가입니다. 사다리는 가까운 ${n}단계만 보여 주고, 깊이 그림과 모의 체결은 받은 ${bids.length}단계를 모두 씁니다.${st.ex === 'upbit' && st.depth > 30 ? ' 빗썸은 30단계까지만 줍니다.' : ''}`),
         shares ? warn('지어낸 예시 호가입니다. 실제 시장의 호가가 아닙니다.') : null);
       const bv = cb[cb.length - 1] || 0, av = ca[ca.length - 1] || 0, imb = (bv - av) / (bv + av), val = (lv) => lv.reduce((s, x) => s + x[0] * x[1], 0), xt = shares ? book.extra || {} : {};
       mount(el.stats, h('div', { class: 'stats' }, stat('중간값', px(m), none ? noneText : q), stat('호가 차이', spreadText, spreadBp), stat('매수 잔량', `${qn(bv)}${unit}`, bids.length ? `${fmt.compact(val(bids))} ${q}` : '호가 없음'), stat('매도 잔량', `${qn(av)}${unit}`, asks.length ? `${fmt.compact(val(asks))} ${q}` : '호가 없음'), stat('잔량 불균형', fmt.spct(imb, 0), imb > 0 ? '매수 쪽이 많음' : imb < 0 ? '매도 쪽이 많음' : '같음'),
@@ -353,7 +353,7 @@ export default {
     };
     // 거래소 단추로 옮길 때의 종목: 보던 코인이 그 거래소에도 있으면 그대로, 아니면 위쪽 종목, 그것도 없으면 첫 종목
     const pairOn = (ex) => { const w = headPair(headSymbol(), ex), mine = w && w.ex === ex ? w.pair : null; return EX[ex].shares ? mine || lastCode || '005930' : (E().shares ? null : pairFor(ex, baseOf(st.ex, st.pair))) || mine || EX[ex].pairs[0][0]; };
-    const exSeg = segmented([['binance', '바이낸스'], ['upbit', '업비트'], ['krx', '한국 주식(예시)']], st.ex, (v) => { if (v !== st.ex) show(v, pairOn(v)); }, '거래소');
+    const exSeg = segmented([['binance', '바이낸스'], ['upbit', '빗썸'], ['krx', '한국 주식(예시)']], st.ex, (v) => { if (v !== st.ex) show(v, pairOn(v)); }, '거래소');
     // 위쪽 종목과 보이는 호가가 다르면 그 사실을 적는다
     const headLine = h('div', { class: 'row' }); let headSaid = null;
     const drawHead = () => {

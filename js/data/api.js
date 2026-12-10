@@ -260,6 +260,7 @@ const TOTAL_RETURN = new Set(['^GDAXI', '^BVSP', '^NZ50']);
 export function benchmarkFor(symbol) {
   const s = String(symbol || '').toUpperCase(), m = marketOf(s), tail = suffixOf(s);
   let b = /\.KQ$/.test(s) ? ['^KQ11', '코스닥(예시)'] : /\.SZ$/.test(s) ? ['399001.SZ', '선전 성분'] : m === 'ETC' ? ((PLACE[tail] || [])[1] ? PLACE[tail].slice(1) : SP500) : BENCH[m] || SP500;
+  if (m === 'CRYPTO') { const won = /-KRW$/.test(s), q = won ? '-KRW' : '-USD', w = won ? '(원화)' : ''; b = /^BTC-/.test(s) ? [`ETH${q}`, `이더리움${w}`] : [`BTC${q}`, `비트코인${w}`]; }
   if (b[0] === s) b = SP500;
   const away = b === SP500 && (AWAY.has(s) || (m === 'ETC' && !NY_HOURS.includes(tail)));
   return { symbol: b[0], name: b[1], away, total: TOTAL_RETURN.has(b[0]) };
