@@ -99,7 +99,7 @@ export function checkAlert(a, bars, nowSec, opt = {}) {
   const i = lastClosedIndex(bars, a.interval, nowSec), fired = [], more = { splits: sc.splits, ref: i >= 0 && (a.mode === 'live' || T[i] >= (a.seenT || 0)) ? seenBar(T, b, i) : a.ref || null };
   if (a.mode === 'live') {
     const state = truthy(arr, n - 1);
-    return { ok: true, state, seenT: T[n - 1], price, fired: state && !a.state ? [{ t: T[n - 1], price, late: false }] : [], ...more };
+    return { ok: true, state, seenT: T[n - 1], price, fired: state && (!a.state || a.owed) ? [{ t: T[n - 1], price, late: false }] : [], ...more };
   }
   if (i < 0) return { ok: true, state: !!a.state, seenT: a.seenT, price, fired, ...more };
   const delay = dataDelay(bars, nowSec), gap = isNum(opt.gap) ? opt.gap : lateGap(step);
@@ -120,16 +120,19 @@ export const firedAt = (a, f) => (a.mode === 'live' && isNum(f.at) ? f.at : f.t)
 export function applyCheck(a, res, nowSec, logMax = 30) {
   a.triedAt = Math.round(nowSec);
   if (!res.ok) { a.error = res.error; a.hold = false; return []; }
-  const was = !!a.state;   // 이 결과를 셈하는 사이에 다른 탭이 먼저 참으로 적었으면 그 탭이 이미 울렸다
+  const was = !!a.state && !a.owed;   // 이 결과를 셈하는 사이에 다른 탭이 먼저 참으로 적었으면 그 탭이 이미 울렸다
   a.checkedAt = a.triedAt;
   a.error = null; a.hold = !!res.hold; a.state = res.state; a.seenT = res.seenT; if (isNum(res.price)) a.price = res.price;
   if (res.hold && res.message) a.holdWhy = res.message; else delete a.holdWhy;
   if (res.splits) a.splits = res.splits; if (res.ref) a.ref = res.ref; if (res.gap) a.gap = { ...res.gap, at: a.triedAt };
   // 끝난 봉은 같은 봉으로 한 번만. '지금 값'은 일봉이면 하루 종일 같은 봉이라, 거짓이 됐다가 다시 참이 되면 또 울린다(checkAlert 가 바뀐 때만 준다).
-  // 값이 기준을 오르내리며 떨릴 때 확인할 때마다 울리지 않게 LIVE_REST 동안은 쉰다
+  // 값이 기준을 오르내리며 떨릴 때 확인할 때마다 울리지 않게 LIVE_REST 동안은 쉰다. 쉬느라 울리지 않은 것은 owed 로 적어 두고, 쉬는 시간이 끝났을 때도 참이면 그때 한 번 울린다
   const live = a.mode === 'live', have = new Set(live ? [] : (a.log || []).map((x) => x.t)), fresh = [];
+  if (live && !res.hold && !res.state) delete a.owed;
   for (const f of res.fired) {
-    if (have.has(f.t) || (live && (was || (a.lastFire && nowSec - (a.lastFire.at || 0) < LIVE_REST)))) continue;
+    if (have.has(f.t) || (live && was)) continue;
+    if (live && a.lastFire && nowSec - (a.lastFire.at || 0) < LIVE_REST) { a.owed = true; continue; }
+    delete a.owed;
     const rec = { t: f.t, price: f.price, at: Math.round(nowSec), late: !!f.late }; if (f.late && f.lateWhy) rec.lateWhy = f.lateWhy;
     a.log = [rec, ...(a.log || [])].slice(0, logMax); a.fires = (a.fires || 0) + 1; a.lastFire = rec; fresh.push(rec); have.add(f.t);
   }

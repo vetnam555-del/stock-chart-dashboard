@@ -148,7 +148,8 @@ export function runVolatilityBreakout(bars, { k = 0.5, feeBps = 5, slipBps = 5, 
     const target = o[i] + k * (h[i - 1] - l[i - 1]);
     const ok = !ma || (isNum(ma[i - 1]) && o[i] > ma[i - 1]);
     let inPos = 0;
-    if (ok && h[i] >= target * (1 - 1e-9) && target > 0 && h[i - 1] > l[i - 1]) {
+    // 출처의 값은 32비트 소수라 12.15 가 12.1499996 으로 온다(오차 1억분의 6 안쪽). 목표가에 꼭 닿은 날을 놓치지 않게 그 셋을 더한 만큼 봐준다
+    if (ok && h[i] >= target * (1 - 3e-7) && target > 0 && h[i - 1] > l[i - 1]) {
       const buy = Math.max(target, o[i]) * (1 + slip), sell = c[i] * (1 - slip);
       const held = i === range.openIdx, px = held ? c[i] : sell, r = (held ? c[i] : sell * (1 - fee - tax)) / (buy * (1 + fee)) - 1;
       eq *= 1 + r; inPos = 1;

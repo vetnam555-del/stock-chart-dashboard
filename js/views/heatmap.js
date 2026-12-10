@@ -37,7 +37,7 @@ export default {
 
     // ---- 한국 업종 79개(네이버 금융). 업종을 누르면 그 업종의 종목을 아래에 편다
     const industries = async () => {
-      const d = await getKrIndustries(null, { force }); if (st.set === 'krind') stampAt(d);
+      const d = await getKrIndustries(null, { force }).catch((e) => { if (st.set === 'krind') fresh.fail(); throw e; }); if (st.set === 'krind') stampAt(d);
       if (industriesIdle(d.rows)) return note('한국 시장이 아직 열리지 않아 업종의 오늘 등락이 없습니다. 장이 열린 뒤(평일 오전 9시) 다시 열어 주세요. 출처가 앞 거래일의 업종 등락은 주지 않습니다.');
       const rows = d.rows.map((x) => ({ ...x, v: isNum(x.changePct) ? x.changePct / 100 : NaN })), s = groupStats(rows), mx = period()[3], box = h('div', { class: 'col' });
       const openInd = (x) => { const pick = h('h3', { tabindex: '-1' }, `${x.name} 업종의 종목`); mount(box, card(pick, stocksOf(x))); pick.focus({ preventScroll: true }); box.scrollIntoView({ block: 'nearest' }); };
@@ -67,7 +67,7 @@ export default {
       const list = listOf(), byCap = st.size === 'cap' && CAP_SETS.includes(st.set);
       if (!list.length) return note('관심 종목이 없습니다. 브리핑·스캐너 보기에서 넣거나, 위쪽의 ☆ 관심 단추를 눌러 주세요.');
       const capsP = byCap ? getCaps(list.map((w) => w.symbol)).catch((e) => ({ items: {}, failed: e.message || String(e) })) : null;
-      const r = await getSpark(list.map((w) => w.symbol), '1d', '1y', { force }); if (my === turn) stampAt(r);
+      const r = await getSpark(list.map((w) => w.symbol), '1d', '1y', { force }).catch((e) => { if (my === turn) fresh.fail(); throw e; }); if (my === turn) { if (list.some((w) => { const it = r.items[w.symbol]; return it && !it.error && it.c && it.c.length; })) stampAt(r); else fresh.fail(); }
       const got = byCap ? await Promise.race([capsP, new Promise((ok) => setTimeout(ok, CAP_WAIT, null))]) : null;
       if (byCap && !got) capsP.then((c) => setTimeout(() => { if (alive && my === turn) keepSort(() => mount(body, paint(list, r, c, true))); }, 0));   // 먼저 그린 것이 놓인 다음에 바꾼다
       return paint(list, r, got, byCap);

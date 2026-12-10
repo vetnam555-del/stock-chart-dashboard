@@ -4,7 +4,7 @@ import { detectEvents, candlePatterns, supportResistance } from './patterns.js';
 import { technicalLens, riskLens, realGaps } from './analysis.js';
 import { joinBars, shiftSignals } from './warmup.js';
 import { lastClosedIndex, endFix } from './alerts.js';
-import { BAR_SECONDS } from './paper.js';
+import { BAR_SECONDS, foldSnap } from './paper.js';
 
 const { isNum } = I;
 
@@ -32,18 +32,16 @@ export function lastBarOpen(b, interval, now) {
   return !(reg && isNum(reg.end) && midnight(reg.end - 1 + off) === today && now >= reg.end + endFix(b) + CLOSE_WAIT);
 }
 
-// 마지막 줄에 대해 적을 글. 분봉의 마지막 줄은 봉이 아니라 받은 때의 값 하나만 담은 줄일 때가 많다(snapLast). 적을 것이 없으면 null
-function lastRowNote(b, interval, open) {
-  const n = b.t.length;
-  if (b.snapLast !== true) return open ? '마지막 봉은 아직 끝나지 않았습니다. 그 봉의 종가·고가·저가·거래량과 지표 값은 더 바뀝니다.' : null;
-  if (!open) return '마지막 줄은 한 봉이 아니라 장이 끝난 값만 담은 줄입니다(거래량 0).';
-  return `마지막 줄은 한 봉이 아니라 받은 때의 값만 담은 줄입니다(거래량 0). ${n > 1 && b.t[n - 1] < b.t[n - 2] + (BAR_SECONDS[interval] || DAY) ? '그 앞의 봉도 아직 끝나지 않아 두 줄의 값과 지표가 더 바뀝니다.' : '다음에 받으면 값이 바뀝니다.'}`;
+// 마지막 봉에 대해 적을 글. 분봉의 마지막 줄은 받은 때의 값 하나만 담은 줄일 때가 많아 foldSnap 이 봉에 합친다(snapFolded). 적을 것이 없으면 null
+function lastRowNote(b, open) {
+  if (open) return '마지막 봉은 아직 끝나지 않았습니다. 그 봉의 종가·고가·저가·거래량과 지표 값은 더 바뀝니다.';
+  return b.snapFolded === 'merge' ? '마지막 봉의 종가에는 장이 끝난 값을 넣었습니다.' : null;
 }
 
 // pre: 담을 기간보다 앞선 봉(lib/warmup.js 의 splitPre). 주면 200일 평균 같은 긴 지표가 첫 줄부터 나온다.
 // notes: 자료에 대해 함께 적을 글(빠진 봉 등). now: 지금 시각(세계시 초), 마지막 봉이 끝났는지 볼 때 쓴다
-export function agentSnapshot(b, { bars = 60, symbol = '', name = '', interval = '1d', currency = '', pre = null, notes = [], now = Date.now() / 1000 } = {}) {
-  const { t, o, h, l, c, v } = b, n = c.length, k = Math.min(bars, n), off = b.gmtoffset || 0, intraday = n > 2 && t[1] - t[0] < 20 * 3600;
+export function agentSnapshot(got, { bars = 60, symbol = '', name = '', interval = '1d', currency = '', pre = null, notes = [], now = Date.now() / 1000 } = {}) {
+  const b = foldSnap(got, interval), { t, o, h, l, c, v } = b, n = c.length, k = Math.min(bars, n), off = b.gmtoffset || 0, intraday = (BAR_SECONDS[interval] || DAY) < DAY;
   const ds = (ts) => { const d = new Date((ts + off) * 1000).toISOString(); return intraday ? d.slice(0, 16).replace('T', ' ') : d.slice(0, 10); };
   const J = joinBars(pre, b), p = J.c.length - n, mac = I.macd(J.c), bol = I.bollinger(J.c);   // 지표와 신호·모양은 앞선 봉까지 이어서 계산하고 p 만큼 건너뛰어 읽는다(차트 보기와 같다)
   const ind = { sma20: I.sma(J.c, 20), sma60: I.sma(J.c, 60), sma200: I.sma(J.c, 200), ema20: I.ema(J.c, 20), rsi14: I.rsi(J.c, 14), macd: mac.macd, macdSignal: mac.signal, bbUpper: bol.upper, bbLower: bol.lower, atr14: I.atr(J.h, J.l, J.c, 14), adx14: I.dmi(J.h, J.l, J.c, 14).adx, obv: I.obv(J.c, J.v) };
@@ -59,13 +57,13 @@ export function agentSnapshot(b, { bars = 60, symbol = '', name = '', interval =
   const tech = technicalLens(J), risk = riskLens(J), N = J.c.length, rn = risk.returns;   // riskLens 가 실제로 쓴 수익률 수(달력으로 1년, 모자라면 있는 만큼)
   const riskPeriod = { from: ds(J.t[Math.max(0, N - rn - 1)]), to: ds(t[n - 1]), bars: rn };
   const open = lastBarOpen(b, interval, now), blank = Object.keys(ind).map((key) => [key, rows.filter((r) => r[key] === null).length]).filter((x) => x[1]).sort((x, y) => y[1] - x[1]), blankRows = blank.length ? blank[0][1] : 0;
-  const barNote = lastRowNote(b, interval, open), blankNote = blankRows ? `봉이 모자라 앞쪽이 빈칸인 지표가 있습니다: ${blank.map(([key, x]) => `${key} ${x}줄`).join(', ')}.` : null;
+  const barNote = lastRowNote(b, open), blankNote = blankRows ? `봉이 모자라 앞쪽이 빈칸인 지표가 있습니다: ${blank.map(([key, x]) => `${key} ${x}줄`).join(', ')}.` : null;
   const tz = b.tz || (b.meta && b.meta.exchangeTimezoneName) || '';
   const about = [`시각은 거래소 현지 시각${tz ? `(${tz})` : ''}입니다. 가격은 액면분할만 반영했고 배당은 반영하지 않았습니다.`,
     barNote, blankNote, ...notes].filter(Boolean);
-  const summary = { symbol, name, interval, currency, bars: k, lastTime: ds(t[n - 1]), lastClose: r4(c[n - 1]), changePct: r2((c[n - 1] / c[n - 2] - 1) * 100), techScore: r2(tech.score), annualVolPct: r2(risk.vol * 100), maxDrawdownPct: r2(risk.mdd * 100), riskPeriod, atr14: rp(risk.atr), levels: sr, events: ev, eventsTotal: evAll.length, candlePatterns: cp, timezone: tz || null, priceBasis: '액면분할만 반영, 배당 미반영', lastBarInProgress: open, lastRowPriceOnly: b.snapLast === true, blankRows, blankByColumn: Object.fromEntries(blank), about };
+  const summary = { symbol, name, interval, currency, bars: k, lastTime: ds(t[n - 1]), lastClose: r4(c[n - 1]), changePct: r2((c[n - 1] / c[n - 2] - 1) * 100), techScore: r2(tech.score), annualVolPct: r2(risk.vol * 100), maxDrawdownPct: r2(risk.mdd * 100), riskPeriod, atr14: rp(risk.atr), levels: sr, events: ev, eventsTotal: evAll.length, candlePatterns: cp, timezone: tz || null, priceBasis: '액면분할만 반영, 배당 미반영', lastBarInProgress: open, blankRows, blankByColumn: Object.fromEntries(blank), about };
   const cols = Object.keys(rows[0] || {}), csv = [cols.join(','), ...rows.map((r) => cols.map((cn) => (r[cn] === null ? '' : r[cn])).join(','))].join('\n');
-  const text = [`# ${symbol} ${name} (${interval}, ${currency}) 최근 ${k}봉`, ...about, `마지막 ${b.snapLast === true ? `줄(${open ? '받은 때의' : '장이 끝난'} 값)` : `봉${open ? '(아직 끝나지 않음)' : ''}`} ${summary.lastTime} 종가 ${summary.lastClose} (직전 봉 대비 ${summary.changePct}%)`,
+  const text = [`# ${symbol} ${name} (${interval}, ${currency}) 최근 ${k}봉`, ...about, `마지막 봉${open ? '(아직 끝나지 않음)' : ''} ${summary.lastTime} 종가 ${summary.lastClose} (직전 봉 대비 ${summary.changePct}%)`,
     `기술 근거 점수 ${summary.techScore} (-1 약세 ~ +1 강세), ATR(14) ${summary.atr14}`, `연 변동성 ${risk.volWhy || `${summary.annualVolPct}%`}, 최대 낙폭 ${summary.maxDrawdownPct}% (아래 표가 아니라 ${riskPeriod.from} ~ ${riskPeriod.to}의 ${riskPeriod.bars}봉으로 잰 값)`,
     `지지·저항: ${sr.map((s) => `${s.kind} ${s.price}(고점·저점 ${s.touches}번)`).join(', ') || '없음'}`, `신호${evAll.length > ev.length ? `(구간 안 ${evAll.length}건 가운데 최근 ${ev.length}건)` : ''}: ${ev.map((e) => `${e.time} ${e.event}`).join(' / ') || '없음'}`,
     `캔들 모양: ${cp.map((p) => `${p.time} ${p.pattern}`).join(' / ') || '없음'}`, '', csv].join('\n');

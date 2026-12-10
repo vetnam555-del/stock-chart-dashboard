@@ -6,7 +6,7 @@ import { xyPlot } from '../ui/plots.js';
 import { riskLevels, tradeStop } from '../lib/analysis.js';
 import { getBars, getSpark, mapLimit, normalizeSymbol, marketOf, searchSymbols, isKrCode, yahooToKrCode, UNIT_NAME } from '../data/api.js';
 import { NOTE_MAX, uid, guessCcy, fixedUnit, pickKr, moneyOf, unitFactor, cleanCcy, needsUnit, cleanEntry, newChanges, applyChanges, commitJournal, entryResult, openRow, openTotals, lastDay, journalStats, closeDay, checkForm, keptNotes, lotOf, planCalc, savedCapital, alertRules, placeAlerts, readDraft, saveDraft, freshTail, JOURNAL_KEY } from '../lib/journal.js';
-import { symbolTitle } from './common.js';
+import { symbolTitle, loadCore, stopPrice } from './common.js';
 
 const p2 = (x) => String(x).padStart(2, '0');
 // 칸에 넣을 값의 자릿수. 비트코인·이더리움으로 값을 매기는 쌍(ETH-BTC 0.030036)은 네 자리로 줄이면 진입가와 손절가의 차이가 몇 %씩 틀어진다
@@ -285,15 +285,19 @@ export default {
         kv([['주당 위험 (진입가와 손절가의 차이)', `${fmt.price(c.risk, unit)} (${fmt.pct(c.risk / P.entry, 2)})`], [`한 번에 감수할 금액 (자금 × ${fmt.num(P.riskPct, 2)}%)`, cash(c.riskAmount)], ['목표가에 닿았을 때 이익', cash(c.gain)], ['손익이 0이 되는 승률 (수수료 제외)', fmt.pct(1 / (1 + c.r), 0), '이 손익비로 같은 거래를 되풀이할 때 본전이 되는 승률 = 1 ÷ (1 + 손익비)']]),
         h('div', { class: 'row' }, write, bell, canSave ? null : h('span', { class: 'muted' }, c.valid ? '수량이 0이라 적을 수 없습니다' : '가격 순서를 먼저 맞춰 주세요')));
     };
+    // 오래 거래되지 않은 종목. 종합 판단의 점검표와 같은 기준(비교 지수가 그 뒤로 움직인 날 수까지)으로 본다. 그 자료가 오기 전이나 못 받은 때는 이 종목의 시세만 본다
+    const haltBox = h('div', { hidden: true }); let core = null;
+    const drawHalt = () => { const halt = (core && core.stop) || tradeStop(bars); haltBox.hidden = !halt;
+      mount(haltBox, halt ? warn(`마지막 거래가 ${fmt.date(halt.t, bars.gmtoffset)}입니다(${fmt.int(halt.days)}일 전). 거래가 멈췄거나 상장 폐지 절차에 든 종목일 수 있습니다. 아래 값은 모두 그때의 것이라 지금 이 값에 사고팔 수 있다는 뜻이 아닙니다.${core ? stopPrice(core) : ''}`) : null); };
     const drawPlanIn = () => {
-      const halt = tradeStop(bars);   // 오래 거래되지 않은 종목
+      drawHalt();
       // 0 이하이거나 범위를 벗어난 값은 받지 않고 앞의 값으로 되돌린 뒤, 그 칸 아래에 까닭을 적는다
       const n = (k, label, { width = 104, step = 'any', max = Infinity, hint = null, after = null } = {}) => { const box = cell(label, h('input', { class: 'inp num', type: 'number', min: 0, step, value: isNum(P[k]) ? P[k] : '', style: { width: `${width}px` }, onchange: (e) => { const v = parseFloat(e.target.value);
         if (!(v > 0 && v <= max)) { e.target.value = isNum(P[k]) ? P[k] : ''; box.say(`${max < Infinity ? `0보다 크고 ${max} 이하인` : '0보다 큰'} 숫자를 넣어 주세요. 앞의 값으로 되돌렸습니다`); return; } box.say(''); P[k] = v; if (['entry', 'stop', 'target'].includes(k)) touched.add(k); if (after) after(v); drawPlan(); } }), hint); inp[k] = box; return box; };
       const level = (kind) => (s) => tag(`${kind} ${fmt.price(s.price, unit)} · ${s.touches}번`, 0, '최근 250봉에서 고점·저점이 여러 번 모인 가격대');
       const remember = (key, name) => (v) => { const all = store.get(key, {}) || {}; all[name] = v; store.set(key, all); };
       mount(el.planIn, unit === 'pt' || unit === '%' ? warn('지수와 금리는 그대로 사고팔 수 없습니다. 아래 계산은 1포인트를 돈 1단위로 본 것이니 참고만 하세요.') : /=F$/.test(sym) ? warn('선물 계약 한 건은 상품 여러 단위를 묶은 것입니다. 아래 수량은 계약 수가 아니라 상품의 단위 수입니다.') : M.per > 1 ? note(`가격은 ${unitName(unit)}, 자금과 손익은 ${M.ccy}입니다.`) : null,
-        halt ? warn(`마지막 거래가 ${fmt.date(halt.t, bars.gmtoffset)}입니다(${fmt.int(halt.days)}일 전). 거래가 멈췄거나 상장 폐지 절차에 든 종목일 수 있습니다. 아래 값은 모두 그때의 것이라 지금 이 값에 사고팔 수 있다는 뜻이 아닙니다.`) : null,
+        haltBox,
         h('div', { class: 'row jr-top' }, group('방향', segmented([['long', SIDE.long], ['short', SIDE.short]], P.side, (v) => { P.side = v; fillStop(); fillTarget(); sync(); }, '방향')), n('entry', `진입가 (${unit})`), n('stop', '손절가'), n('target', '목표가')), fresh,
         h('div', { class: 'row jr-top' }, n('capital', `자금 (${M.ccy})`, { width: 130, after: remember('plan:capital', M.ccy) }), n('riskPct', '한 번에 감수할 위험 (%)', { max: 100, step: 0.25, width: 90, after: (v) => store.set('plan:risk', v) }), n('lot', '거래 단위', { width: 80, hint: lotInfo.hint, after: remember('plan:lot', sym) }),
           n('stopAtr', '손절 ATR 배수', { step: 0.5, width: 80, after: () => { fillStop(); sync(); } }), n('targetAtr', '목표 ATR 배수', { step: 0.5, width: 80, after: () => { fillTarget(); sync(); } }), button('ATR 참고선으로 채우기', () => { fillStop(); fillTarget(); sync(); }, 'sm')),
@@ -319,6 +323,7 @@ export default {
       P.capital = savedCapital(store.get('plan:capital', {}), unit === 'pt' || unit === '%' ? M.ccy : unit); P.entry = rd(lv.price); fillStop(); fillTarget();
       chart = new FinChart(chartBox); chart.setConfig({ currency: unit, label: `${S.name} 일봉 1년` }); chart.setData(bars); chart.fit(120);
       setTimeout(() => { if (alive) { drawPlanIn(); drawPlan(); } }, 0);
+      loadCore(ctx).then((a) => { if (alive && a.symbol === sym) { core = a; drawHalt(); } }).catch(() => {});
       return null;
     });
 

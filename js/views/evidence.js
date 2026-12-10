@@ -43,7 +43,7 @@ export function loadEvidence(ctx) {
     const bf = benchBars ? (bench.symbol === '^GSPC' ? closed(benchBars) : put('local', benchBars)) : null, b200 = bf ? sma(bf.c, 200)[bf.c.length - 1] : NaN, marketUp = isNum(b200) ? bf.c[bf.c.length - 1] > b200 : null;
     const macro = macroLens(m); if (macro.items.length && !stop) lenses.push(macro);   // 오래 멈춘 종목에는 오늘의 시장 분위기를 붙이지 않는다
     for (const [L, view, label] of [[tech, 'chart', '차트에서 보기'], [fundLens, 'valuation', '가치평가에서 보기'], [macro, 'macro', '거시 지표에서 보기']]) if (L) for (const it of L.items) it.link = { href: `#/${view}/${encodeURIComponent(symbol)}`, label };
-    const dcfInfo = v.dcfInfo, checklists = investorChecklists({ ratios: F ? F.ratios : null, fund: F ? F.fund : null, bars: fin, price: bars.c[n - 1], dcfPerShare: dcfInfo && dcfInfo.result && !dcfInfo.result.error ? dcfInfo.result.perShare : NaN, marketUp, financial: F ? F.cashFit : null, pref: !!(F && F.pref) });
+    const dcfInfo = v.dcfInfo, checklists = investorChecklists({ ratios: F ? F.ratios : null, fund: F ? F.fund : null, bars: fin, price: bars.c[n - 1], dcfPerShare: dcfInfo && dcfInfo.result && !dcfInfo.result.error ? dcfInfo.result.perShare : NaN, dcfJump: dcfInfo && dcfInfo.jump, marketUp, financial: F ? F.cashFit : null, pref: !!(F && F.pref) });
     return { ...v, risk, live, noStatements, tech, fundLens, newsLens: null, newsWait: !stop, macro, checklists, lenses, debate: debate(lenses, { stale: !!stop }), errors, retry: v.failed || m.failed.length > 0, news: null, newsQuery: null };
   }, (a) => !a.retry, valP);
 }

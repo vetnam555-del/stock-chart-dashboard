@@ -5,7 +5,7 @@ import { h, mount, fmt, card, note, warn, table, chg, tag, fill, stat, kv, isNum
 import { xyPlot, heatGrid, barList } from '../ui/plots.js';
 import { apiGet, getBars, getSecFacts, getSecFilings, getHolders, getInsiders, getEarnings, getEarningsCalendar, searchSymbols, normalizeSymbol, isUsListed, isKrListed, marketOf, MARKET_NAME, UNIT_NAME, benchmarkNotes } from '../data/api.js';
 import { krCards } from './krinfo.js';
-import { loadValuation, checkItem, shareBasisText, symbolTitle, dcfIntro, DCF_TAX, capOf, hold, refetch, freshLine, keepOpen, stopText, PREF_DCF, dcfInputs, more } from './common.js';
+import { loadValuation, checkItem, shareBasisText, symbolTitle, dcfIntro, DCF_TAX, capOf, hold, refetch, freshLine, keepOpen, stopText, PREF_DCF, dcfInputs, fcfAverage, fcfJump, jumpText, more } from './common.js';
 import { peerSet, peerComps } from './peers.js';
 import { basketAdder } from './symboladd.js';
 import { betaSpan } from '../lib/analysis.js';
@@ -72,8 +72,6 @@ function dcfBody(v, sym, capKeep) {
   const [u, un] = unitFor(Math.max(Math.abs(d.base.fcf0) || 0, Math.abs(d.base.netDebt) || 0) / per), [su, sun] = unitFor(d.base.shares);
   const inputs = h('div', { class: 'row' }), res = h('div', { class: 'col' }), capOut = h('div', { class: 'col' }), overNote = h('div', { class: 'col' }), intro = h('div');
   const amt = (x) => `${fmt.compact(x / per)} ${ac}`, pr = (x) => fmt.price(x, use);
-  const FL = periodFlows(F.calc), years = byDate((F.calc.annual || {}).FreeCashFlow).slice(-3).map((p) => unleveredFcf(FL, p.date, { taxRate: DCF_TAX, netDebt: R.netDebt }));
-  const avgOf = () => (years.length >= 2 ? years.reduce((a, y) => a + (on() ? y.value : y.raw), 0) / years.length : NaN);
   const changed = () => Object.keys(over).length, save = () => store.set(key, writeDcf(over, held, use));
   const heldText = () => `전에 넣어 둔 ${[['fcf0', '기준 잉여현금흐름'], ['netDebt', '순차입금']].filter(([k]) => isNum(held[k])).map(([, l]) => l).join('과 ')}은 ${unitName(held.unit)} 단위인데, 지금은 환율을 받지 못해 바꿔 쓸 수 없습니다. 기록은 그대로 두었고 환율을 받으면 다시 씁니다. 그때까지 새로 넣는 금액은 이 화면에서만 쓰고 저장하지 않습니다.`;
   const drawOver = () => { mount(intro, note(dcfIntro(cash, on()))); mount(overNote, h('span', { class: 'muted' }, changed() ? `직접 바꾼 값 ${changed()}개${held ? '' : ' (이 브라우저에 기억해 둠)'}` : '기본 가정 그대로'), held ? warn(heldText()) : null); };
@@ -81,7 +79,7 @@ function dcfBody(v, sym, capKeep) {
   const drawRes = () => {
     if (d.financial && !Object.keys(over).length) { mount(res, note('금융업이라 기본 가정으로 계산한 주당 가치는 내지 않습니다. 위 칸의 값을 직접 바꾸면 그 값으로 계산해 볼 수 있지만, 은행·보험·증권의 잉여현금흐름은 회사의 벌이를 나타내지 못하므로 참고로도 쓰기 어렵습니다.')); return; }
     if (!(inp.fcf0 > 0)) { mount(res, note('기준 잉여현금흐름이 0 이하라서 계산하지 않았습니다. 이 방법은 현금흐름이 플러스인 회사에만 맞습니다. 위 칸에 0보다 큰 값(예: 정상적인 해의 값)을 넣으면 그 값으로 계산합니다.')); return; }
-    const r = dcf(inp), fcfAvg = avgOf(), ny = years.length;
+    const r = dcf(inp), mean = fcfAverage(F, on()), fcfAvg = mean ? mean.value : NaN, ny = mean ? mean.n : 0, jump = fcfJump(F, inp, on());
     if (r.error) { mount(res, warn(r.error)); return; }
     const ps = r.perShare, cats = ['기준', ...r.rows.map((x) => `${x.year}년 뒤`)];
     const waccs = [-0.02, -0.01, 0, 0.01, 0.02].map((x) => inp.wacc + x), gs = [-0.01, -0.005, 0, 0.005, 0.01].map((x) => inp.terminalGrowth + x), M = dcfSensitivity(inp, waccs, gs);
@@ -91,7 +89,7 @@ function dcfBody(v, sym, capKeep) {
         cmp ? [h('span', { class: 'muted' }, `현재가 ${fmt.price(price, ccy)} 대비`), chg(ps / price - 1, 1)] : h('span', { class: 'muted' }, '재무제표 통화를 주가 통화로 바꿀 환율을 받지 못해 현재가와 견주지 않습니다')),
       r.terminalShare > 0.75 ? warn(`잔존가치가 기업가치의 ${fmt.pct(r.terminalShare, 0)}를 차지합니다. 영구 성장률과 할인율을 조금만 바꿔도 결과가 크게 달라집니다.`) : null,
       ps <= 0 ? warn('순차입금이 기업가치보다 커서 주당 가치가 0 이하로 나옵니다. 이 방법이 맞지 않는 경우일 수 있습니다.') : null,
-      fcfAvg > 0 && inp.fcf0 > fcfAvg * 1.8 ? warn(`기준 잉여현금흐름(${amt(inp.fcf0)})이 최근 ${ny}개 연도 평균(${amt(fcfAvg)})의 ${fmt.x(inp.fcf0 / fcfAvg, 1)}입니다. 최근에 급히 늘어난 값이라, 업황을 타는 회사면 이 값을 그대로 늘려 잡은 결과가 크게 부풀 수 있습니다. 평균값도 넣어서 견줘 보세요.`) : null,
+      jump ? warn(jumpText(F, jump, use, cmp ? price : NaN)) : null,
       fcfAvg > 0 && inp.fcf0 > 0 && inp.fcf0 < fcfAvg * 0.5 ? note(`기준 잉여현금흐름(${amt(inp.fcf0)})이 최근 ${ny}개 연도 평균(${amt(fcfAvg)})의 절반에 못 미칩니다. 잠깐 줄어든 값이라면 결과가 낮게 나옵니다.`) : null,
       h('div', { class: 'grid g2' },
         h('div', { class: 'col' },
@@ -406,7 +404,7 @@ export default {
     redo(el.ratios, () => fill(el.ratios, async () => { const v = await full(); if (!v.F) return noFund(v); const fin = v.F.cashFit && v.F.cashFit.financial;
       return [table({ rows: v.F.ratios.items, columns: [{ key: 'label', label: '비율', render: (r) => `${r.label}${r.derived ? ' *' : ''}` }, { key: 'value', label: '값', align: 'r', render: ratioText }, { key: 'basis', label: '기준', render: (r) => h('span', { class: 'muted' }, `${r.basis || ''}${fin && FCF_KEYS.includes(r.key) ? ' · 금융업에는 맞지 않음' : ''}`) }] }),
         v.F.ratios.items.some((r) => r.derived) ? filledNote(v.F, ['annual', 'quarterly', 'trailing']) : null,
-        (v.F.fund.thinDepreciation || []).length ? note('출처의 최근 분기 감가상각비가 연간 값의 일부뿐이라, 최근 12개월 EBITDA는 내지 않고 마지막 회계연도의 값을 썼습니다.') : null,
+        (v.F.fund.thinDepreciation || []).length && v.F.ratios.items.some((r) => r.key === 'evEbitda' && isNum(r.value) && /^연간/.test(r.basis)) ? note('출처의 최근 분기 감가상각비가 연간 값의 일부뿐이라, 최근 12개월 EBITDA는 내지 않고 마지막 회계연도의 값을 썼습니다.') : null,
         note('부채비율은 매입채무까지 모든 빚을 센 값이고, 차입금비율은 이자를 내는 빚만 센 값입니다. 자본총계는 자회사의 다른 주주 몫까지 든 자본이고, 자기자본은 이 회사 주주의 몫만 센 것입니다.'),
         note('빈칸(-)은 필요한 항목이 없거나, 너무 오래된 값이거나, 분모가 0 이하여서 계산하지 않은 것입니다. 두 값을 나눈 비율은 같은 날에 끝난 기간끼리만 냅니다.')]; }));
     redo(el.dcf, () => fill(el.dcf, async () => { const v = await full(); return v.F && v.dcfInfo ? dcfBody(v, sym, capKeep) : noFund(v); }));

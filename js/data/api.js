@@ -137,12 +137,14 @@ export const cryptoVolumeNote = (b) => (b && b.symbol && marketOf(b.symbol) === 
 export function openVolumeNote(b) {
   if (!b || !b.openVolumeMissing || !b.t || !b.t.length || !b.v || !isIntraday(b.interval || '')) return null;
   const off = b.gmtoffset || 0, day = (t) => Math.floor((t + off) / DAY), tod = (t) => (((t + off) % DAY) + DAY) % DAY, reg = ((b.meta || {}).currentTradingPeriod || {}).regular;
-  const step = { '1m': 60, '2m': 120, '5m': 300, '15m': 900, '30m': 1800, '90m': 5400 }[b.interval] || 3600, part = new Set(b.openVolumeMissing.short || []), raw = b.tRaw && b.tRaw.length === b.t.length ? b.tRaw : b.t; let days = 0, of = 0, short = 0;
+  const step = { '1m': 60, '2m': 120, '5m': 300, '15m': 900, '30m': 1800, '90m': 5400 }[b.interval] || 3600, part = new Set(b.openVolumeMissing.short || []), raw = b.tRaw && b.tRaw.length === b.t.length ? b.tRaw : b.t; let days = 0, of = 0, short = 0, lost = 0;
+  const opens = reg && Number.isFinite(reg.start) ? tod(reg.start) : NaN;   // 장을 여는 때. 5분봉까지는 장 첫 봉이 아예 없는 날도 센다(일본 종목에 흔하다)
   for (let i = 0; i < b.t.length; i++) {
     if (i ? day(b.t[i]) === day(b.t[i - 1]) : reg && Number.isFinite(reg.start) && tod(b.t[0]) >= tod(reg.start) + step) continue;
-    of++; if (part.has(raw[i])) short++; else if (!b.v[i] && !(b.o[i] === b.h[i] && b.h[i] === b.l[i] && b.l[i] === b.c[i])) days++;
+    of++; if (step <= 300 && tod(b.t[i]) >= opens + step && tod(b.t[i]) < opens + 900) lost++;
+    if (part.has(raw[i])) short++; else if (!b.v[i] && !(b.o[i] === b.h[i] && b.h[i] === b.l[i] && b.l[i] === b.c[i])) days++;
   }
-  const says = [days && `${days}일은 장 첫 봉의 거래량이 출처에 비어 있어 0으로 들어 있습니다.`, short && `${short}일은 장 첫 봉의 거래량에 처음 5분치가 빠져 있어 실제보다 적습니다.`].filter(Boolean);
+  const says = [days && `${days}일은 장 첫 봉의 거래량이 출처에 비어 있어 0으로 들어 있습니다.`, short && `${short}일은 장 첫 봉의 거래량에 처음 5분치가 빠져 있어 실제보다 적습니다.`, lost && `${lost}일은 장을 연 직후의 봉이 없습니다(출처가 빠뜨렸거나 거래가 없던 날). 시가와 첫머리 값이 일봉과 다를 수 있습니다.`].filter(Boolean);
   if (says.length) return `받은 ${of}일 가운데 ${says.join(' 또 ')} VWAP·매물대·OBV 같은 거래량 지표는 그만큼 어긋날 수 있습니다.`;
   return b.openVolumeMissing.shortUnknown ? '장 첫 봉의 거래량에 처음 5분치가 빠졌는지 이번에는 확인하지 못했습니다. 잠시 뒤 다시 받으면 확인합니다.' : null;
 }

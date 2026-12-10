@@ -14,6 +14,7 @@
 import { runStrategy, runBacktest, sideConditions } from './backtest.js';
 import { strategyById, formulaStrategy } from './strategies.js';
 import { isNum } from './stats.js';
+import { headBars } from './warmup.js';
 
 const DAY = 86400;
 export const BAR_SECONDS = { '1m': 60, '2m': 120, '5m': 300, '15m': 900, '30m': 1800, '60m': 3600, '90m': 5400, '1h': 3600, '1d': 86400, '5d': 5 * 86400, '1wk': 7 * 86400, '1mo': 28 * 86400, '3mo': 89 * 86400 };
@@ -147,6 +148,17 @@ export function quoteRow(bars, step) {
   if (bars.snapLast === true) return true;
   const T = rawT(bars), flat = bars.o[i] === bars.h[i] && bars.h[i] === bars.l[i] && bars.l[i] === bars.c[i], none = !(bars.v && bars.v[i] > 0);
   return (T[i] - T[i - 1]) % step !== 0 ? flat || none : flat && none;
+}
+// 그 줄을 봉 하나로 세지 않게 다듬는다(차트와 AI 내보내기가 쓴다). 그대로 두면 이동평균·ATR 의 봉 수가 하나 어긋나고 없는 신호가 생긴다.
+//  - 앞 봉이 아직 끝나지 않았거나 장이 끝난 뒤의 줄: 앞 봉의 종가(와 고가·저가)에 합친다   - 새 봉이 막 시작한 때의 줄: 시각을 봉의 시작에 맞춘다
+// snapFolded: 'merge' | 'start'. 손대지 않았으면 받은 것을 그대로 돌려준다
+export function foldSnap(b, interval = b && b.interval) {
+  const n = b && b.t ? b.t.length : 0, step = n > 1 && b.snapLast === true ? stepOf(interval) : 0; if (!(step > 0 && step < DAY)) return b;
+  const i = n - 1, T = rawT(b), gap = T[i] - T[i - 1], s = sessionOn(b, T[i]), over = !!s && T[i] >= s[1];
+  if (gap >= step && !over) { const cut = gap % step, at = (a) => { const y = a.slice(); y[i] -= cut; return y; }; return { ...b, t: at(b.t), ...(Array.isArray(b.tRaw) ? { tRaw: at(b.tRaw) } : {}), snapLast: false, snapFolded: 'start' }; }
+  const out = headBars(b, i), put = (k, x) => { out[k][i - 1] = x; };
+  put('c', b.c[i]); put('h', Math.max(b.h[i - 1], b.c[i])); put('l', Math.min(b.l[i - 1], b.c[i])); if (Array.isArray(b.adj)) put('adj', b.adj[i]);
+  return { ...out, snapLast: false, snapFolded: 'merge' };
 }
 // 뒤에 다른 봉이 없는 분봉 i 가 끝났는가. 늦게 오는 시세는 시각이 지난 뒤에도 그 봉을 계속 채워 보낸다
 // (2026-12-09 SAP: 16:20 봉이 시각으로는 끝난 뒤인 16:37~16:40 에도 거래량이 10,169 → 19,813 으로 늘고 종가가 192.62 → 192.72 로 바뀌었다).
@@ -360,7 +372,7 @@ export function evaluate(run, bars, nowSec) {
   const pos = held ? held.dir : 0;
   const { pending: order, live } = outlook(strat, b, params, o, pos, last, done), pending = r.stats.ruined ? null : order, k = done ? last : last - 1;
   // 이어 계산한 것이면 앞부분의 값을 곱해 시작부터의 곡선으로 만든다
-  const eqAt = (i) => (base ? base.eq : 1) * r.equity[i - from], benchAt = (i) => (base ? (base.bench * b.c[i]) / b.c[startIdx] : r.bench[i - from]), barsAt = (i) => (base ? base.bars + i - startIdx : i - from);
+  const eqAt = (i) => (base ? base.eq : 1) * r.equity[i - from], benchAt = (i) => (base ? (base.bench * b.c[i]) / b.c[startIdx] : r.bench[i - from]), barsAt = (i) => (base ? base.bars : 0) + i - startIdx;   // 시작한 뒤로 지나간 봉. 당일 청산 전략은 시작한 다음 봉(from)도 이미 지나간 하나다
   const raw = base ? base.curve.slice() : []; for (let i = base ? Math.max(from, startIdx + 1) : from; i <= endIdx; i++) raw.push([T[i], eqAt(i), benchAt(i)]);
   const tz = tzOf(bars), shift = bars.gmtoffset || 0, local = new Map(); for (let i = startIdx; i <= endIdx; i++) local.set(T[i], bars.t[i]);
   return { status: 'ok', startIdx: from, startT: T[startIdx], done, result: r, events, pos, pending, live, delaySec: dataDelay(bars, nowSec), factor: f, splits: sc.splits, gmtoffset: shift,

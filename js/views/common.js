@@ -1,8 +1,8 @@
 // 여러 보기가 같이 쓰는 자료 모으기: 시세와 비교 지수, 재무 비율, 기본 DCF 가정. 근거(기술·재무·뉴스·거시·위험) 집계는 evidence.js 에 있다.
 import { h, mount, fmt, isNum, josa, button } from '../ui/dom.js';
-import { apiGet, getBars, getFundamentals, getUsSummary, getKrSummary, isUsListed, isKrListed, isPartial, normalizeSymbol, majorUnit, benchmarkFor, benchmarkNotes, marketOf } from '../data/api.js';
+import { apiGet, getBars, getFundamentals, getUsSummary, getKrSummary, getKrDaily, isUsListed, isKrListed, isPartial, normalizeSymbol, majorUnit, benchmarkFor, benchmarkNotes, marketOf } from '../data/api.js';
 import { buildRatios, piotroski, dcf, readDcf, capmWacc, spanCagr, shareBasisCheck, cashFlowFit, scaleFund, ttmDividends, periodFlows, unleveredFcf, fillEps, KNOWN_CLASS } from '../lib/valuation.js';
-import { riskLens, yearBeta, tradeStop, MIN_BETA } from '../lib/analysis.js';
+import { riskLens, yearBeta, tradeStop, stopPriceGap, MIN_BETA } from '../lib/analysis.js';
 import { commonSymbol } from '../lib/krinfo.js';
 import { viewAge } from '../lib/fresh.js';
 import { sma } from '../lib/indicators.js';
@@ -33,14 +33,15 @@ export function refetch(symbol) {
 // 보기 머리글에 붙이는 '언제 받은 값인가' 줄. 오래됐거나 그사이 장이 열리고 닫혔으면 다시 계산할 단추를 또렷하게 바꾼다.
 // 스스로 다시 그리지는 않는다: 넣던 값이나 펼쳐 둔 설명, 읽던 자리가 사라지기 때문이다. redraw: 단추를 누르면 할 일(약속을 돌려준다), set(at, bars): 값이 왔을 때
 export function freshLine(redraw) {
-  const when = h('span', { role: 'status' }), b = button('다시 받기', () => go(), 'xs ghost'), el = h('span', { class: 'fresh', hidden: true }, when, b); let at = 0, bars = [], busy = false, shown = '';
+  const when = h('span', { role: 'status' }), b = button('다시 받기', () => go(), 'xs ghost'), el = h('span', { class: 'fresh', hidden: true }, when, b); let at = 0, bars = [], busy = false, shown = '', lost = false;
   const draw = () => {
+    if (lost) { const key = `lost|${busy}`; if (key === shown) return; shown = key; el.hidden = false; mount(when, '값을 받지 못함'); mount(b, busy ? '받는 중…' : '다시 받기'); b.className = 'btn xs'; el.classList.add('old'); return; }
     if (!at) return; const { old, why } = viewAge(at, Date.now(), bars), day = fmt.at(at / 1000), today = fmt.at(Date.now() / 1000), text = `${day.slice(0, 10) === today.slice(0, 10) ? day.slice(11) : day.slice(5)}에 받은 값${why ? ` · ${why}` : ''}`, key = `${text}|${busy}`;
     if (key === shown) return; shown = key; el.hidden = false; mount(when, text); mount(b, busy ? '받는 중…' : old ? '새 값으로 다시 계산' : '다시 받기'); b.className = old && !busy ? 'btn xs' : 'btn xs ghost'; el.classList.toggle('old', old);
   };
   const go = async () => { if (busy) return; busy = true; draw(); try { await redraw(); } finally { busy = false; draw(); } };
   const id = setInterval(draw, 15000); document.addEventListener('visibilitychange', draw);
-  return { el, go, set(a, list) { at = a; bars = list.filter(Boolean); draw(); }, stop() { clearInterval(id); document.removeEventListener('visibilitychange', draw); } };
+  return { el, go, set(a, list) { at = a; bars = list.filter(Boolean); lost = false; draw(); }, fail() { lost = true; draw(); }, stop() { clearInterval(id); document.removeEventListener('visibilitychange', draw); } };
 }
 
 // 카드를 새 값으로 다시 그려도 펼쳐 둔 설명(details)은 펼친 채로 둔다. 자판 초점이 있던 칸이 사라지면 같은 차례의 칸으로 돌려놓는다
@@ -52,7 +53,8 @@ export async function keepOpen(el, redraw) {
   if (i >= 0 && document.activeElement === document.body && spots()[i]) spots()[i].focus({ preventScroll: true });
 }
 // 오래 거래되지 않은 종목의 주의 글(a: loadCore 의 묶음)
-export const stopText = (a) => `마지막 거래가 ${fmt.date(a.stop.t, a.bars.gmtoffset)}입니다(${fmt.int(a.stop.days)}일 전). 거래가 멈췄거나 상장 폐지 절차에 든 종목일 수 있습니다. 여기 나온 값은 모두 그때의 것이고 지금의 시장을 말해 주지 않습니다. 거래소 공시를 확인하세요.`;
+export const stopPrice = (a) => (a.stop && a.stop.other ? ` 마지막 값도 출처마다 다릅니다: 여기 쓴 체험판 자료 값은 ${fmt.price(a.bars.c[a.bars.c.length - 1], a.bars.currency)}, 체험판 자료는 ${fmt.price(a.stop.other.price, a.bars.currency)}입니다. 어느 쪽이 맞는지 알 수 없으니 이 값으로 낸 숫자는 쓰지 마세요.` : '');
+export const stopText = (a) => `마지막 거래가 ${fmt.date(a.stop.t, a.bars.gmtoffset)}입니다(${fmt.int(a.stop.days)}일 전). 거래가 멈췄거나 상장 폐지 절차에 든 종목일 수 있습니다. 여기 나온 값은 모두 그때의 것이고 지금의 시장을 말해 주지 않습니다. 거래소 공시를 확인하세요.${stopPrice(a)}`;
 
 // 최근 12개월 주당 배당 합계(차트 자료의 배당 내역에서). 세는 법은 lib/valuation.js 의 ttmDividends
 export const dividendTtm = (bars) => ttmDividends(bars.dividends, Date.now() / 1000).sum;
@@ -146,7 +148,26 @@ export function dcfInputs(v, saved) {
   const baseNow = () => ({ ...d.base, ...(over.interest !== false ? {} : { fcf0: d.cash.raw }) });
   return { over, held, inp: { ...baseNow(), ...over } };
 }
-// 그 가정으로 낸 주당 가치 { inp, result, changed, date } 또는 내지 않는 까닭 { why }
+// 최근 세 개 연도의 잉여현금흐름 평균 { value, n }(두 해가 안 되면 null). on: 이자를 내기 전 값인가(DCF 가 쓰는 값과 같은 기준)
+export function fcfAverage(F, on = true) {
+  const fund = F.calc || F.fund; if (!fund || !fund.annual) return null;
+  const flows = periodFlows(fund), list = [...(fund.annual.FreeCashFlow || [])].sort((a, b) => (a.date < b.date ? -1 : 1)).slice(-3).map((p) => unleveredFcf(flows, p.date, { taxRate: DCF_TAX, netDebt: F.ratios.netDebt })).map((y) => (on ? y.value : y.raw)).filter(isNum);
+  return list.length >= 2 ? { value: list.reduce((a, x) => a + x, 0) / list.length, n: list.length } : null;
+}
+// 기준 잉여현금흐름이 평균보다 급히 늘었는가(1.8배 넘음). { ratio, avg, n, fcf0, perShare: 평균을 넣었을 때의 주당 가치 } 아니면 null.
+// DCF 값을 보여 주는 화면(가치평가, 예상 가격, 한눈에, 종합 판단)은 모두 이것을 함께 적는다
+export const FCF_JUMP = 1.8;
+export function fcfJump(F, inp, on = true) {
+  const avg = fcfAverage(F, on); if (!avg || !(inp.fcf0 > 0) || (avg.value > 0 && inp.fcf0 <= avg.value * FCF_JUMP)) return null;
+  const r = avg.value > 0 ? dcf({ ...inp, fcf0: avg.value }) : null;
+  return { ratio: avg.value > 0 ? inp.fcf0 / avg.value : NaN, avg: avg.value, n: avg.n, fcf0: inp.fcf0, perShare: r && !r.error ? r.perShare : NaN };
+}
+export function jumpText(F, j, ccy, price = NaN) {
+  const amt = (x) => `${fmt.compact(x / (F.per || 1))} ${F.money || F.finCurrency || ''}`.trim(), head = `기준 잉여현금흐름(${amt(j.fcf0)})이 최근 ${j.n}개 연도 평균(${amt(j.avg)})${j.avg > 0 ? `의 ${fmt.x(j.ratio, 1)}입니다` : '과 크게 다릅니다'}.`;
+  const than = isNum(price) && price > 0 ? `, 현재가 대비 ${fmt.spct(j.perShare / price - 1, 0)}` : '';
+  return `${head} 최근에 급히 늘어난 값이라, 업황을 타는 회사면 이 값을 그대로 늘려 잡은 결과가 크게 부풀 수 있습니다. ${!(j.avg > 0) ? '평균이 0 이하라 평균으로는 이 방법을 쓸 수 없습니다.' : j.perShare > 0 ? `평균을 넣으면 주당 가치는 ${fmt.price(j.perShare, ccy)}입니다(나머지 가정은 그대로${than}).` : '평균을 넣으면 주당 가치가 0 이하로 나옵니다.'}`;
+}
+// 그 가정으로 낸 주당 가치 { inp, result, changed, date, jump } 또는 내지 않는 까닭 { why }
 export function dcfNow(v, saved) {
   const F = v.F, d = v.dcfInfo; if (!F || !d) return { why: `${v.errors.fund || '재무제표 자료가 없습니다'}.`.replace(/\.\.$/, '.') };
   if (F.pref) return { why: `우선주라서 넣지 않았습니다. ${PREF_DCF}` };
@@ -156,7 +177,7 @@ export function dcfNow(v, saved) {
   if (!(inp.fcf0 > 0)) return { why: '기준 잉여현금흐름이 0 이하라서 계산하지 않았습니다.' };
   const result = dcf(inp); if (result.error) return { why: result.error };
   if (!(result.perShare > 0)) return { why: '순차입금이 기업가치보다 커서 주당 가치가 0 이하로 나옵니다. 이 방법이 맞지 않는 경우일 수 있습니다.' };
-  return { inp, result, changed, date: F.ratios.fcfDate || '' };
+  return { inp, result, changed, date: F.ratios.fcfDate || '', jump: fcfJump(F, inp, over.interest !== false) };
 }
 
 // DCF 카드의 첫 글. 지금 쓰는 현금흐름이 이자를 내기 전 값인지 낸 뒤 값인지에 따라 다르게 적는다. cash: defaultDcf 의 cash, on: '이자를 내기 전 값으로 맞추기'가 켜져 있는가
@@ -179,7 +200,9 @@ export function loadCore(ctx) {
       benchBars = benchR.value; Object.assign(risk, yearBeta(bars, benchBars), { benchName: bench.name });
       const m200 = sma(benchBars.c, 200), n = benchBars.c.length; marketUp = isNum(m200[n - 1]) ? benchBars.c[n - 1] > m200[n - 1] : null;
     } else if (!benchR.ok) errors.bench = benchR.error;
-    return { symbol, at, bars, bench, benchBars, marketUp, risk, errors, stop: tradeStop(bars, bench.away ? null : benchBars) };
+    const stop = tradeStop(bars, bench.away ? null : benchBars), kr = stop && /^(\w{6})\.K[SQ]$/.exec(symbol);
+    if (kr) { const day = (ms) => new Date(ms + 9 * 3600000).toISOString().slice(0, 10).replace(/-/g, ''), r = await settle(getKrDaily(kr[1], day(at - 14 * 86400000), day(at))); if (r.ok) stop.other = stopPriceGap(bars, r.value.rows); }
+    return { symbol, at, bars, bench, benchBars, marketUp, risk, errors, stop };
   }, (v) => !v.errors.bench);
 }
 const NO_STATEMENTS = '재무제표가 없는 자산입니다';
@@ -193,7 +216,7 @@ export function loadValuation(ctx) {
     const tnx = tnxR.ok ? tnxR.value.c.filter(isNum) : [], rfFromData = tnx.length > 0, rf = rfFromData ? tnx[tnx.length - 1] / 100 : 0.04, away = benchmarkNotes(core.bench).away; let F = null, dcfInfo = null;
     // 장 마감 시각이 다른 지수로 잰 베타는 실제보다 작게 나오므로 할인율에는 1 을 쓴다
     const betaNote = away ? `베타는 1로 둠. ${away}` : isNum(core.risk.beta) ? '' : core.risk.betaN >= 0 && core.risk.betaN < MIN_BETA ? `지수와 함께 거래된 날이 ${core.risk.betaN}일뿐이라(${MIN_BETA}일부터 잼) 베타를 1로 둠` : '베타를 잴 자료가 없어 1로 둠';
-    if (fundR.ok && fundR.value.hasData) { F = fundR.value; const d = defaultDcf(F, { beta: away ? 1 : core.risk.beta, rf, rfNote: rfFromData ? '' : '(미국 10년 금리를 받지 못해 정해 둔 값)', betaNote }); dcfInfo = { ...d, result: d.usable ? dcf(d.base) : null }; }
+    if (fundR.ok && fundR.value.hasData) { F = fundR.value; const d = defaultDcf(F, { beta: away ? 1 : core.risk.beta, rf, rfNote: rfFromData ? '' : '(미국 10년 금리를 받지 못해 정해 둔 값)', betaNote }); dcfInfo = { ...d, result: d.usable ? dcf(d.base) : null, jump: d.usable ? fcfJump(F, d.base) : null }; }
     else errors.fund = fundR.ok ? '이 종목은 재무제표 자료가 비어 있습니다' : fundR.error;
     // 잠깐 받지 못한 것이 있으면 기억해 두지 않는다(다음에 열 때 다시 받는다). 재무제표가 본래 없는 것(404)은 실패로 치지 않는다
     const failed = !rfFromData || !!core.errors.bench || (!fundR.ok && fundR.error !== NO_STATEMENTS && fundR.status !== 404) || !!(F && F.retry);

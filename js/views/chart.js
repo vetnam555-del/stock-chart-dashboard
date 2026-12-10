@@ -4,10 +4,11 @@ import { FinChart } from '../ui/chart.js';
 import { INDICATORS, INDICATOR_GROUPS, indicatorById, defaultParams, fitParam, fitParams, periodKeys } from './chartdefs.js';
 import { candlePatterns, chartPatterns, detectEvents, supportResistance, WEEKS52 } from '../lib/patterns.js';
 import { pivotPoints, periodPivots } from '../lib/indicators.js';
-import { riskLevels } from '../lib/analysis.js';
+import { riskLevels, realGaps } from '../lib/analysis.js';
 import { adjustBars } from '../lib/backtest.js';
 import { readJournal, planLines } from '../lib/journal.js';
 import { isIntraday, tailNote, openVolumeNote, marketOf, majorUnit, benchmarkFor, normalizeSymbol, isKrCode, searchSymbols, plainName, INTERVALS, RANGE_LABEL, INDEXES } from '../data/api.js';
+import { foldSnap } from '../lib/paper.js';
 import { warmRange, splitPre, joinBars, sliceTail, shiftSignals, mergeQuote, coarseStep, barKind, midGap, indexOfTime, periodLastDay, headBars, asOfAlign, sameHours, compareBase, changeFrom, strengthFrom, yearLevels, emptyVolume } from '../lib/warmup.js';
 
 const TYPES = [['candle', '캔들'], ['heikin', '하이킨아시'], ['ohlc', '봉'], ['line', '선'], ['area', '면']];
@@ -58,7 +59,7 @@ export default {
     // 주봉의 기간 피벗이 쓸 해마다의 고가·저가·종가. 월봉에서 낸다(주봉은 해를 걸친다). yearState: ''(아직) | 'ok' | 'failed'
     let years = null, yearKey = '', yearState = '', yearTries = 0;
     // f: 봉마다의 조정 비율(수정주가 ÷ 원래 종가). 수정주가를 켜고 끈 뒤에도 그린 선을 같은 자리에 두는 데 쓴다
-    const adjusted = (b) => { const x = b.adj ? { ...b, f: b.c.map((c, i) => (c ? b.adj[i] / c : 1)) } : b; return st.adjust && b.adj ? { ...x, ...adjustBars(x) } : x; };
+    const adjusted = (got) => { const b = foldSnap(got), x = b.adj ? { ...b, f: b.c.map((c, i) => (c ? b.adj[i] / c : 1)) } : b; return st.adjust && b.adj ? { ...x, ...adjustBars(x) } : x; };
     // 받지 못했으면 preKey 를 남기지 않는다. 그래야 다음 확인 때 다시 받는다(다섯 번까지, '다시 받기'를 누르면 처음부터).
     const keyOf = () => (full ? `${ctx.state.symbol}|${ctx.state.interval}|${ctx.state.range}|${st.adjust ? 1 : 0}|${full.t[0]}` : ''), PRE_TRIES = 5;
     const syncPre = async () => {
@@ -87,7 +88,7 @@ export default {
     const findSignals = (calc, off) => {
       if (found && found.bars === bars && found.pre === pre) return found;
       const cut = (list) => shiftSignals(list, off);
-      found = { bars, pre, built: new Map(), cp: cut(candlePatterns(calc.o, calc.h, calc.l, calc.c)), cps: cut(chartPatterns(calc.h, calc.l, calc.c)), ev: cut(detectEvents(calc.o, calc.h, calc.l, calc.c, calc.v, calc.t)) };
+      found = { bars, pre, built: new Map(), cp: cut(candlePatterns(calc.o, calc.h, calc.l, calc.c)), cps: cut(chartPatterns(calc.h, calc.l, calc.c)), ev: cut(realGaps(detectEvents(calc.o, calc.h, calc.l, calc.c, calc.v, calc.t), replay ? { ...calc, gapBeforeLast: false } : calc)) };
       return found;
     };
 

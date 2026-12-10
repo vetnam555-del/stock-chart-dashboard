@@ -3,7 +3,7 @@ import { h, mount, fmt, card, note, warn, table, chg, fill, stat, isNum, partial
 import { FinChart } from '../ui/chart.js';
 import { xyPlot, heatGrid, treemap, spark, barList, splitBar } from '../ui/plots.js';
 import { getSpark, getBars, getOrderbook, marketOf, mapLimit, benchmarkNotes, marketName } from '../data/api.js';
-import { loadCore, loadValuation, more, symbolTitle, shareBasisText, hold, refetch, freshLine, keepOpen, stopText } from './common.js';
+import { loadCore, loadValuation, more, symbolTitle, shareBasisText, hold, refetch, freshLine, keepOpen, stopText, jumpText } from './common.js';
 import { loadAnalysis, loadEvidence, fillEvidence, lensTag, evidenceRow, barNote, debateNotes, riskNames } from './evidence.js';
 import { sma } from '../lib/indicators.js';
 import { runStrategy, adjustBars } from '../lib/backtest.js';
@@ -83,7 +83,7 @@ export default {
       const bn = shareBasisText(a.F, ccy), bNode = bn ? note(bn.level === 'warn' && a.F.basis.status === 'adjusted' ? `주식 수를 주가 1주 기준으로 맞췄습니다(체험판 시가총액과 견줘 잰 비율 ${fmt.num(a.F.basis.ratio, 2)}, 예탁증서 등). 자세한 것은 가치평가 보기에 있습니다.` : a.F.basis.status === 'gap' && a.F.basis.far ? `체험판 시가총액과 '재무제표 주식 수 × 주가'가 ${fmt.num(a.F.basis.ratio, 2)}배 달라 시가총액·배수가 틀릴 수 있습니다(어느 쪽이 맞는지 몰라 고치지 않음). 자세한 것은 가치평가 보기에 있습니다.` : bn.text) : null;
       if (!d || !d.usable || !d.result || d.result.error) return [head, note(`DCF: ${(d && (d.reason || (d.result && d.result.error))) || '계산할 수 없습니다'}`), bNode];
       const w = d.base.wacc, g = d.base.terminalGrowth, ws = [w - 0.01, w, w + 0.01], gs = [g - 0.005, g, g + 0.005], m = dcfSensitivity(d.base, ws, gs);
-      return [h('div', { class: 'row' }, h('span', { class: 'big' }, fmt.price(d.result.perShare, ccy)), h('span', { class: 'muted' }, term('DCF 주당 가치'), `(기본 가정) · 현재가 ${fmt.price(px, ccy)}`), chg(d.result.perShare / px - 1, 0)),
+      return [h('div', { class: 'row' }, h('span', { class: 'big' }, fmt.price(d.result.perShare, ccy)), h('span', { class: 'muted' }, term('DCF 주당 가치'), `(기본 가정) · 현재가 ${fmt.price(px, ccy)}`), chg(d.result.perShare / px - 1, 0)), d.jump ? warn(jumpText(a.F, d.jump, ccy, px)) : null,
         heatGrid({ rows: ws.map((x) => `할인율 ${fmt.pct(x, 1)}`), cols: gs.map((x) => `영구성장 ${fmt.pct(x, 1)}`), values: m.map((r) => r.map((v) => v / px - 1)), format: (v) => fmt.spct(v, 0), max: 0.6, mark: [1, 1], title: '가정을 바꿨을 때 주당 가치와 현재가의 차이' }), head, a.stop ? warn(stopText(a)) : null, a.rfFromData ? null : note(`미국 10년 금리를 받지 못해 무위험 금리를 ${fmt.pct(a.rf, 0)}로 두고 계산했습니다.`), a.F.pref ? note('주당 가치는 보통주와 우선주를 모두 더한 주식 수로 나눈 평균이라, 이 우선주의 값으로 읽으면 안 됩니다.') : null,
         note('기본 가정으로 계산한 예시입니다. 가정을 조금만 바꿔도 값이 크게 달라집니다.'), bNode]; });
 

@@ -7,7 +7,7 @@ import { xyPlot, heatGrid } from '../ui/plots.js';
 import { RANGES, RANGE_LABEL, INTERVALS, isIntraday, marketOf, marketName, MARKET_NAME, tailNote, noReturns } from '../data/api.js';
 import { runStrategy, gridSearchSteps, optimizeWithHoldoutSteps, walkForwardSteps, leaderboardSteps, runSteps, newJob, cacheSignals, rankValue, metricZero, holdoutVerdict, holdOpts, deadSpan, sideConditions, quickReentries, keptVerdict, heldOverBreak } from '../lib/backtest.js';
 import { prepareBars, loadItems, crossSteps, summarizeCross, MULTI_RANGE, MAX_SYMBOLS, MIN_FRONT, MIN_BACK, MIN_LAST } from '../lib/multibt.js';
-import { STRATEGIES, strategyById, formulaStrategy, evalFormula, fitsInterval, FORMULA_EXAMPLES } from '../lib/strategies.js';
+import { STRATEGIES, strategyById, formulaStrategy, evalFormula, trueCount, fitsInterval, FORMULA_EXAMPLES } from '../lib/strategies.js';
 import { readSettings, mergeSettings, firstRange, taxOf, taxFree, capitalOf } from '../lib/btsettings.js';
 import { volumeNotes } from '../lib/volumenotes.js';
 import { parseSentence, sentenceHints, SENTENCE_EXAMPLES } from '../lib/sentence.js';
@@ -118,7 +118,7 @@ export default {
     const opts = () => ({ feeBps: st.fee * 100, slipBps: st.slip * 100, taxBps: tax() * 100, execution: st.execution, stopLossPct: st.stop, takeProfitPct: st.take, trailingPct: st.trail, maxHoldBars: st.maxHold, allowShort: st.short });
     // 계산할 구간. 모의 운용에 넘기는 설정(opts)에는 넣지 않는다: 봉 번호는 지금 받은 자료에서만 뜻이 있다
     const span = () => ({ startIdx: off, endIdx, openIdx: endIdx > closed ? endIdx : undefined });
-    const count = () => Math.max(0, endIdx - off + 1);
+    const count = () => Math.max(0, endIdx - off + 1), hitBox = h('div', { class: 'col', role: 'status' });
     // 지표가 준비되지 않아 사고팔 수 없는 앞쪽 봉의 수. 직접 쓴 식이면 null(알 수 없음)
     const deadBars = (s, p) => { const x = deadSpan(s, p, off); return x && x.n; };
     const ruleText = (s, p) => (s.id === 'formula' ? `진입 [${st.entry}] 청산 [${noExit() ? '식 없음' : st.exit}]` : paramText(s, p));
@@ -214,7 +214,7 @@ export default {
         };
         return [
           ta('entry', '진입식 (참인 봉 다음에 진입)'), ta('exit', '청산식 (참인 봉 다음에 청산 · 비우면 손절·익절·최대 보유로만 청산)'),
-          h('div', { class: 'row' }, button('실행', () => refresh(), 'primary sm'), h('span', { class: 'muted' }, '식을 고친 뒤 칸 밖을 누르거나 실행을 누르면 계산합니다.')),
+          h('div', { class: 'row' }, button('실행', () => refresh(), 'primary sm'), h('span', { class: 'muted' }, '식을 고친 뒤 칸 밖을 누르거나 실행을 누르면 계산합니다.')), hitBox,
           h('div', { class: 'muted b' }, '예시 식'),
           h('div', { class: 'pill-list' }, FORMULA_EXAMPLES.map((ex) => button(ex.label, () => { st.entry = ex.entry; st.exit = ex.exit; sentenceMsg = null; save(); drawCtl(); refresh(); }, 'xs'))),
           h('div', { class: 'muted b' }, '문장 도우미'),
@@ -226,7 +226,7 @@ export default {
           ]) : null,
           h('div', { class: 'pill-list' }, SENTENCES.map((t) => button(t, () => conv(t), 'xs ghost'))),
           note('문장 도우미는 낱말 규칙으로 식을 만드는 변환기이며 AI가 아닙니다. 가격·이동평균·RSI·MACD·볼린저·스토캐스틱·CCI·ADX·거래량·VWAP·신고가·봉 모양·등락률·요일과 금액(7만원), 기간(개월·년), "며칠 연속", "터치·반등·근처", "20일선의 95%", "어제 …였고", "5일 전보다", "아니면 매도", 손절·익절·추적 손절·보유 기간을 알아듣고, "그리고·또는"으로 이은 조건도 됩니다. 재무·수급·뉴스 같은 말은 알아듣지 못합니다.'),
-          note('"아래면·위면·이상이면"은 그 상태인 동안 참으로, "돌파·이탈·올라가면·내려가면"은 넘어가는 그 봉에서만 참으로 바꿉니다. "N% 오르면 판다"는 산 값에서 N% 오르면 파는 익절로, "하루에 N% 오르면"은 하루 등락으로 읽습니다. 적어도 며칠은 들고 있으라는 최소 보유 기간은 없습니다. 바뀐 식이 뜻한 대로인지 꼭 확인해 주세요.'),
+          note('"아래면·위면·이상이면"은 그 상태인 동안 참으로("이상·이하"는 값이 꼭 같은 날도 넣습니다), "돌파·이탈·올라가면·내려가면"은 넘어가는 그 봉에서만 참으로 바꿉니다. "N% 오르면 판다"는 산 값에서 N% 오르면 파는 익절로, "하루에 N% 오르면"은 하루 등락으로 읽습니다. 적어도 며칠은 들고 있으라는 최소 보유 기간은 없습니다. 바뀐 식이 뜻한 대로인지 꼭 확인해 주세요.'),
           h('details', null, h('summary', null, '식에 쓸 수 있는 이름'), h('dl', { class: 'kv' }, NAMES.map(([k, v]) => [h('dt', null, k), h('dd', { style: { textAlign: 'left', whiteSpace: 'normal' } }, v)]))),
         ];
       };
@@ -234,11 +234,11 @@ export default {
         segmented([['preset', '전략 모음'], ['formula', '내 규칙(수식)']], st.mode, (v) => { st.mode = v; save(); drawCtl(); stale('gw'); refresh(); }),
         st.mode === 'preset' ? presetPart() : formulaPart(),
         h('div', { class: 'muted b' }, '비용과 체결'),
-        h('div', { class: 'row', style: { alignItems: 'flex-start' } }, num('fee', '수수료(%)', '살 때·팔 때마다', { max: 5 }), num('slip', '슬리피지(%)', '주문한 값과 체결된 값의 차이', { max: 5 }), field('매도 세금(%)', numFix(tax(), (v) => { if (v > 0) st.taxes[market] = v; else delete st.taxes[market]; save(); stale('all'); refresh(); }, { min: 0, max: 5, step: 0.01, width: 72, label: '매도 세금' }), `${hasShort && st.short ? '팔 때만(공매도는 들어갈 때)' : '팔 때만'} · ${marketName(S.symbol)} 종목에 씁니다`),
+        h('div', { class: 'row', style: { alignItems: 'flex-start' } }, num('fee', '수수료(%)', '살 때·팔 때마다', { max: 5 }), num('slip', '슬리피지(%)', '주문한 값과 체결된 값의 차이', { max: 5 }), field('매도 세금(%)', numFix(tax(), (v) => { if (v > 0) st.taxes[market] = v; else delete st.taxes[market]; save(); stale('all'); refresh(); }, { min: 0, max: 5, step: 0.01, width: 72, label: '매도 세금', disabled: taxFree(market, kind()) }), `${hasShort && st.short ? '팔 때만(공매도는 들어갈 때)' : '팔 때만'} · ${marketName(S.symbol)} 종목에 씁니다`),
           field('체결', select([['nextOpen', '다음 봉 시가'], ['close', '신호 봉 종가']], st.execution, (v) => { st.execution = v; save(); stale('all'); refresh(); }))),
         h('div', { class: 'muted b' }, '위험 관리 (0은 쓰지 않음)'),
         h('div', { class: 'row', style: { alignItems: 'flex-start' } }, num('stop', '손절(%)', null, { step: 0.5, max: 90 }), num('take', '익절(%)', null, { step: 0.5, max: 1000 }), num('trail', '추적 손절(%)', null, { step: 0.5, max: 90 }), num('maxHold', '최대 보유(봉)', '1이면 다음 봉 종가에 팝니다', { step: 1, max: 5000, int: true })),
-        taxFree(market, kind()) ? note('국내에 상장된 ETF는 팔 때 증권거래세가 붙지 않아, 한국 주식에 쓰려고 적어 둔 매도 세금을 쓰지 않고 0%로 셈합니다.') : /\.(KS|KQ)$/i.test(S.symbol) ? note('한국 주식은 팔 때 증권거래세가 붙습니다. 세율은 해마다 달라졌으니 확인해서 "매도 세금"에 넣어 주세요(기본값 0%).') : null,
+        taxFree(market, kind()) ? note('국내에 상장된 ETF는 팔 때 증권거래세가 붙지 않아, 한국 주식에 쓰려고 적어 둔 매도 세금을 쓰지 않고 0%로 셈합니다. 여기서 고치면 한국 주식의 세율이 바뀌므로 칸을 잠가 두었습니다.') : /\.(KS|KQ)$/i.test(S.symbol) ? note('한국 주식은 팔 때 증권거래세가 붙습니다. 세율은 해마다 달라졌으니 확인해서 "매도 세금"에 넣어 주세요(기본값 0%).') : null,
         elsewhere.length && !tax() ? note(`다른 시장에 적어 둔 매도 세금(${elsewhere.map(([m, v]) => `${MARKET_NAME[m] || m} ${v}%`).join(', ')})은 여기에 쓰지 않습니다. 이 시장에도 세금이 있으면 위에 따로 적어 주세요.`) : null,
         hasShort ? checkbox('하락 신호에는 공매도(대여 비용은 계산하지 않음)', st.short, (v) => { st.short = v; save(); drawCtl(); stale('all'); refresh(); }) : null,
         // 시세를 받기 전에는 통화를 몰라 어디에 저장할지 정할 수 없으므로 칸을 잠가 둔다
@@ -249,7 +249,15 @@ export default {
     }
 
     // ---------------------------------------------------------------- 결과
+    // 식이 최근에 며칠이나 참이었는지. 뜻과 다른 식을 결과를 보기 전에 알아챌 수 있게 식 아래에 적는다
+    const drawHits = () => {
+      const rows = st.mode !== 'formula' || !bars || closed < off ? [] : [['entry', '진입식'], ['exit', '청산식']].filter(([k]) => k === 'entry' || !noExit()).map(([k, name]) => { try { return { name, ...trueCount(evalFormula(st[k], bars), off, closed) }; } catch (e) { return null; } }).filter(Boolean);
+      const odd = rows.filter((x) => x.kind), say = (x) => (x.kind === 'never' ? `${josa(x.name, '은/는')} 최근 ${fmt.int(x.of)}봉에서 한 번도 참이 아니었습니다. 숫자나 방향이 뜻한 것과 다른지 확인해 주세요.` : `${josa(x.name, '은/는')} 최근 ${fmt.int(x.of)}봉의 절반 넘게(${fmt.int(x.hit)}봉) 참이었습니다. 그 상태인 동안 내내 참인 조건인지, 뜻한 대로인지 확인해 주세요.`);
+      mount(hitBox, rows.length ? note(`참이었던 봉(최근 ${fmt.int(rows[0].of)}봉 가운데): ${rows.map((x) => `${x.name} ${fmt.int(x.hit)}봉`).join(' · ')}`) : null, odd.map((x) => warn(say(x))));
+    };
+
     function run() {
+      drawHits();
       let s, p, r; last = null;
       if (!bars.c.length) {
         mount(el.trades, note('계산 결과가 없습니다.')); mount(el.chartNote, note('받은 봉이 없어 그릴 것이 없습니다.'));
