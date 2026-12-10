@@ -344,7 +344,7 @@ for (const text of SENTENCE_EXAMPLES) { const r = parseSentence(text); check(`�
     ['골크 나면 사고 데크 나면 팔아', GC, DC],
     ['rsi 30이하 매수 rsi 70이상 매도', 'rsi(14) <= 30', 'rsi(14) >= 70'],
     ['20일선 깨지면 다 팔아', '0', CD],
-    ['볼밴 하단 터치하면 매수', `low <= ${BL} and high >= ${BL}`, '0'],
+    ['볼밴 하단 터치하면 매수', `low <= ${BL}`, '0'],   // 하단까지 내려온 것이다. 봉 전체가 하단 아래에 있는 날도 넣는다
     ['RSI 30에 사고 70에 팔아', R, R7],
     ['파라볼릭 SAR 위면 매수', 'close > sar()', 'close < sar()'],
     ['월요일이나 화요일에 매수', 'dayofweek() == 1 or dayofweek() == 2', '0'],

@@ -509,10 +509,63 @@ q5 = {k: [5.0, 6.0, 7.0] for k in ("open", "high", "low")}
 q5.update(high=[6.0, 7.0, 8.0], close=[5.5, 6.5, 7.5], volume=[100.0, 50.0, 70.0])
 TS = [D0 + 300, D0 + 600, D0 + 900]
 parts = S.open_part_map(TS, q5, 32400, 9 * 3600)
-check("거래량 0 인 첫 봉이 있는 것처럼 담음", list(parts.values()) == [[[D0, 0.0], [D0 + 300, 100.0], [D0 + 600, 50.0], [D0 + 900, 70.0]]], parts)
+check("거래량 0 인 첫 봉이 있는 것처럼 담음", list(parts.values()) == [[[D0, None], [D0 + 300, 100.0], [D0 + 600, 50.0], [D0 + 900, 70.0]]], parts)
 check("15분봉의 거래량이 나머지 합과 같으면 빠진 날", S.open_short({"t": [D0, D0 + 900], "v": [150.0, 70.0]}, 32400, 900, parts) == [0])
 check("합보다 크면(첫 5분이 들어 있으면) 아님", S.open_short({"t": [D0, D0 + 900], "v": [300.0, 70.0]}, 32400, 900, parts) == [])
 check("장 여는 때를 모르면 예전대로", S.open_part_map(TS, q5, 32400) == {})
+thin15, dayno = {"t": [D0, D0 + 900], "o": [5.0, 7.0], "v": [150.0, 70.0]}, (D0 + 32400) // 86400
+check("첫 봉의 시가가 일봉 시가와 같으면 빠진 것이 아니라 거래가 없던 것", S.open_short(thin15, 32400, 900, parts, {dayno: [5.0, 220.0]}) == [])
+check("시가가 일봉과 다르면 빠진 날", S.open_short(thin15, 32400, 900, parts, {dayno: [5.2, 220.0]}) == [0])
+had = S.open_part_map([D0] + TS, {k: [5.0] + v for k, v in dict(q5, high=[6.0, 7.0, 8.0], volume=[0.0, 50.0, 70.0]).items()}, 32400, 9 * 3600)
+check("첫 5분봉이 있는데 거래량만 빈 날은 시가가 같아도 빠진 날", not had or S.open_short({"t": [D0, D0 + 900], "o": [5.0, 7.0], "v": [50.0 + 70.0, 1.0]}, 32400, 900, {dayno: [[D0, 0.0], [D0 + 300, 120.0]]}, {dayno: [5.0, 1.0]}) == [0])
+
+print("분봉을 일봉과 견주기")
+two = {"t": [D0 + 300 * k for k in range(4)] + [D0 + 86400 + 300 * k for k in range(4)], "o": [5.0] * 8}
+raw = [10.0, 20.0, 30.0, 900.0, 10.0, 20.0, 30.0, 60.0]
+fact = {dayno: [5.0, 1000.0], dayno + 1: [5.1, 61.0]}
+now = dict(two, v=[10.0, 20.0, 30.0, 25.0, 10.0, 20.0, 30.0, 12.0])
+left = S._undo_spikes(now, raw, [two["t"][3], two["t"][7]], fact, 32400)
+check("고치기 전의 합이 일봉에 더 가까운 날은 되돌림(진짜 큰 거래)", now["v"][:4] == raw[:4] and left == [two["t"][7]], (now["v"], left))
+check("고친 합이 일봉에 더 가까운 날은 고친 대로 둠", now["v"][4:] == [10.0, 20.0, 30.0, 12.0])
+now = dict(two, v=[10.0, 20.0, 30.0, 25.0] * 2)
+check("일봉 거래량을 모르면 고친 대로 둠", S._undo_spikes(now, raw, [two["t"][3]], {}, 32400) == [two["t"][3]] and now["v"][3] == 25.0)
+half = {"t": [D0 + 86400 * d + 300 * k for d in range(4) for k in range(4)], "v": [50.0] * 12 + [50.0, 50.0, 50.0, 50.0]}
+was = [50.0] * 12 + [50.0, 50.0, 50.0, 250.0]
+S._undo_spikes(half, was, [half["t"][15]], {dayno + d: [5.0, 400.0] for d in range(4)}, 32400)
+check("분봉의 합이 늘 일봉의 절반인 종목은 그 비율을 자로 씀", half["v"][15] == 50.0, half["v"][12:])
+big = {"t": [D0 + 900 * k for k in range(12)], "v": [36.0, 57.0, 128.0, 11.0, 96.0, 196.0, 8.0, 5.0, 230.0, 127.0, 5.0, 3.0]}
+big["v"] = [x * 1e6 for x in big["v"]]; keep0 = list(big["v"])
+got = S._trim_to_day(big, {dayno: [1.0, 131e6]}, 32400)
+check("일봉의 7배인 날: 유난히 큰 봉부터 고쳐 일봉에 맞춤", sum(big["v"]) <= 131e6 and got and max(big["v"]) < 130e6 and big["v"][6] == 8e6, (big["v"], len(got)))
+fine = {"t": big["t"], "v": [5.0] * 11 + [90.0]}
+check("마감의 큰 거래가 있어도 합이 일봉과 맞으면 그대로", S._trim_to_day(fine, {dayno: [1.0, 145.0]}, 32400) == [] and fine["v"][11] == 90.0)
+got = S._day_check(dict(two, v=raw), {dayno: [5.0, 1000.0], dayno + 1: [5.1, 61.0]}, 32400, 9 * 3600)
+check("시가가 다른 날과 합이 1.2배를 넘는 날", got == {"of": 2, "openOff": [two["t"][4]], "volumeOff": [two["t"][4]]}, got)
+check("장 중간부터 잘려 온 날의 시가는 견주지 않음", S._day_check(dict(two, v=raw), {dayno + 1: [5.1, 5000.0]}, 32400, 8 * 3600)["openOff"] == [])
+
+print("누적 거래량이 여럿인 날")
+many = [100.0, 110.0, 90.0, 105.0, 95.0, 100.0, 110.0, 90.0, 100.0, 105.0] * 4
+many[20], many[30] = sum(many[:20]), 0.0
+many[31] = sum(many[:20]) + sum(many[21:30])
+o = {"t": [D0 + 60 * k for k in range(40)], "v": list(many)}
+S.get_json = lambda *a, **kw: (_ for _ in ()).throw(S.UpstreamError("안 됨"))
+fixed = S._fix_volumes(o, "/x", 32400)
+check("이웃의 20배가 안 되는 앞 봉이 남아 있어도 저마다 따로 봄", max(o["v"][31], 0) < 200 or 31 * 60 + D0 not in fixed, (o["v"][20], o["v"][31], fixed))
+
+print("네이버가 답하지 않을 때")
+import time as _t
+real_rows, S._naver_rows = S._naver_rows, lambda *a, **kw: _t.sleep(4) or []
+at("2026-12-10T20:30:00"); S._mem.clear() if hasattr(S, "_mem") else None
+t0, o = _t.perf_counter(), {"t": [D(10)], "v": [1000.0]}
+r = S._kr_day_volume("000777.KS", "1d", {"regularMarketTime": CLOSE10}, o)
+check("거래량을 기다리는 것은 1.5초까지, 못 받았으면 None", r is None and _t.perf_counter() - t0 < 2.5 and o["v"] == [1000.0], (r, _t.perf_counter() - t0))
+keep, real_cached = [], S.cached
+S._naver_rows = lambda *a, **kw: [{"date": "20261210", "v": 5000.0, "noTrade": False}]
+S.cached = lambda key, ttl, fn, ttl_of=None, **kw: (lambda x: keep.append(ttl_of(x)) or x)(fn())
+for hm in ("18:30:00", "19:58:00", "20:01:00"):
+    at("2026-12-10T" + hm); S._kr_day_volume("000778.KS", "1d", {"regularMarketTime": CLOSE10}, {"t": [D(10)], "v": [1000.0]})
+check("20:00 뒤에 받은 값만 오래 둠", keep == [300, 300, 6 * 3600], keep)
+S.cached, S._naver_rows = real_cached, real_rows
 
 S.get_json, S.http_get = REAL
 print("\n검산 결과: 통과 %d건, 실패 %d건" % (passed, failed))

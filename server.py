@@ -533,6 +533,17 @@ def _chart_rows(ts, quote, adj, daily=False, signed=False):
     return out, (a if adj else None), kept, patched, dropped, tail
 
 
+DAY_FACTS_WAIT = 4.0      # 분봉과 견줄 일봉을 기다리는 시간(초)
+
+
+def _quiet(fn, *args):
+    """곁들이는 자료를 받는다. 받지 못하면 None."""
+    try:
+        return fn(*args)
+    except Exception:
+        return None
+
+
 # ---------------------------------------------------------------- 분봉 하나에 하루치 거래량이 들어온 것
 # Yahoo 의 분봉은 가끔 봉 하나가 그때까지의 하루 누적 거래량을 달고 온다(2026-12-09 삼성전자 14:34 의 8,275,084주. 앞 봉들의 합이 8,246,084주).
 # 답마다 있다가 없다가 하므로 다른 주소로 한 번 더 받아 보고, 그래도 그대로면 이웃 봉의 중앙값으로 바꾼다.
@@ -600,13 +611,12 @@ def _fix_volumes(out, path, off):
         other = {t: v for i, (t, v) in enumerate(zip(again["t"], again["v"])) if i not in wrong}
     except Exception:
         other = {}
-    sure = _volume_spikes(out, off, 20)
     fixed = []
     for i, mid in bad.items():
         v = other.get(out["t"][i])
         # 다른 답에서도 같은 크기면 진짜 큰 거래일 수 있다. 이웃의 20배가 넘을 때만 중앙값으로 바꾼다
         if v is None or v > out["v"][i] / 2:
-            v = mid if i in sure else None
+            v = mid if out["v"][i] > 20 * mid else None
         if v is not None:
             out["v"][i] = v
             fixed.append(out["t"][i])
@@ -614,6 +624,79 @@ def _fix_volumes(out, path, off):
             if i and not out["v"][i - 1] and other.get(out["t"][i - 1]):
                 out["v"][i - 1] = other[out["t"][i - 1]]
     return fixed
+
+
+# ---------------------------------------------------------------- 분봉을 일봉과 견주기
+# 누적 거래량이 섞인 봉을 모양만으로 모두 가려낼 방법은 찾지 못했다(2026-12-11 에 받아 둔 5,012일로 재 봄). 그래서 날마다 일봉과 견줘
+#  - 고쳤더니 하루 합이 일봉에서 더 멀어진 날은 진짜 큰 거래였던 것이므로 되돌리고(0035.HK 의 5분봉 닷새, RELIANCE.NS 2026-09-18 15:15),
+#  - 합이 일봉의 1.1배를 넘는 날은 유난히 큰 봉부터 일봉에 맞을 때까지 고치고(_trim_to_day),
+#  - 그래도 합이 일봉의 1.2배가 넘는 날(volumeOff)과 첫 봉의 시가가 일봉과 다른 날(openOff)을 화면에 알린다.
+def _day_facts(symbol, day):
+    """{현지 날짜 번호: [일봉 시가, 일봉 거래량]}. day: 분봉에 담긴 마지막 날. 새 날이 시작되면 새로 받는다."""
+    def produce():
+        d = _yahoo_chart_raw(symbol, "1d", "5y")
+        off = _clean_num((d.get("meta") or {}).get("gmtoffset")) or 0
+        return {int(t + off) // 86400: [o, v] for t, o, v in zip(d["t"], d["o"], d["v"])}
+    return cached("dayfacts|%s|%s" % (symbol, day), 1800, produce, ttl_of=lambda v: 1800 if day in v else 120)
+
+
+def _undo_spikes(out, before, fixed, facts, off):
+    """고치기 전의 합이 그날 일봉 거래량에 맞는 값에 더 가까운 날은 고치기 전으로 되돌린다. before: 고치기 전의 거래량. 남은 고친 봉의 시각을 돌려준다."""
+    days = {}
+    for i, t in enumerate(out["t"]):
+        days.setdefault(int(t + off) // 86400, []).append(i)
+    back, touched = set(), {int(t + off) // 86400 for t in fixed}
+    # 분봉의 합은 본래 일봉보다 적다(마감 단일가와 장외 거래가 빠져 도요타는 절반쯤). 손대지 않은 날들의 비율을 자로 쓴다
+    usual = sorted(x for x in (sum(before[i] for i in ix) / facts[d][1] for d, ix in days.items() if d not in touched and d in facts and facts[d][1]) if x > 0)
+    usual = usual[len(usual) // 2] if len(usual) >= 3 else 1.0
+    for d in touched:
+        full, was, now = ((facts.get(d) or [0, 0])[1] or 0) * usual, sum(before[i] for i in days[d]), sum(out["v"][i] for i in days[d])
+        if full and was and now and abs(math.log(was / full)) < abs(math.log(now / full)):
+            back.add(d)
+            for i in days[d]:
+                out["v"][i] = before[i]
+    return [t for t in fixed if int(t + off) // 86400 not in back]
+
+
+def _trim_to_day(out, facts, off):
+    """분봉의 합이 일봉보다 클 수는 없다. 1.1배를 넘는 날은 어느 봉인가에 누적 거래량이 들어 있다. 보통 봉(그날 봉을 작은 것부터 세어 넷째 중 하나 자리)의 6배가 넘는 봉을 큰 것부터 이웃의 중앙값으로 바꾸고,
+    합이 일봉 안으로 들어오면 멈춘다. 바꾼 봉의 시각을 돌려준다. 그래도 남으면 _day_check 가 알린다.
+    2026-12-10 장중 엔비디아 15분봉: 12봉의 합이 일봉의 7배였고 여섯 봉이 하나에 5,750만~2억 3,000만 주였다.
+    2026-12-11 에 섞인 채로 받아 둔 답(엔비디아·애플의 15분봉과 1분봉)을 다시 받은 멀쩡한 값과 견줬다: 틀린 봉 56개 가운데 49개를 고쳤고 멀쩡한 봉은 하나도 건드리지 않았다."""
+    fixed, v = [], out["v"]
+    for i, n in _day_firsts(out, off):
+        full, idx = (facts.get(int(out["t"][i] + off) // 86400) or [0, 0])[1], range(i, i + n)
+        total, live = sum(v[k] for k in idx), sorted(v[k] for k in idx if v[k] > 0)
+        if not full or total <= 1.1 * full or len(live) < 5:
+            continue
+        base = live[len(live) // 4]
+        odd = [k for k in idx if v[k] > 6 * base]
+        for k in sorted(odd, key=lambda x: -v[x]):
+            if total <= full:
+                break
+            near = sorted(v[x] for x in range(max(i, k - 6), min(i + n, k + 7)) if x not in odd and v[x] > 0)
+            mid = near[len(near) // 2] if near else base
+            total += mid - v[k]
+            v[k] = mid
+            fixed.append(out["t"][k])
+    return fixed
+
+
+def _day_check(out, facts, off, opens):
+    """{of: 견준 날 수, openOff: [첫 봉의 시가가 일봉 시가와 0.1% 넘게 다른 날의 첫 봉 시각], volumeOff: [하루 합이 일봉의 1.2배가 넘는 날의 첫 봉 시각]}.
+    opens: 장을 여는 때(하루 가운데 초). 장 중간부터 잘려 온 날의 첫 봉은 시가를 견주지 않는다."""
+    got = {"of": 0, "openOff": [], "volumeOff": []}
+    for i, n in _day_firsts(out, off):
+        t = out["t"][i]
+        o, v = facts.get(int(t + off) // 86400) or (None, None)
+        if not o:
+            continue
+        got["of"] += 1
+        if (t + off) % 86400 < opens + 900 and abs(out["o"][i] / o - 1) > 0.001:
+            got["openOff"].append(t)
+        if v and sum(out["v"][i:i + n]) > 1.2 * v:
+            got["volumeOff"].append(t)
+    return got
 
 
 def _repair_last_bar(symbol, interval, ts, quote, meta, out, adj_out):
@@ -692,8 +775,11 @@ def _same_period(interval, start, day):
     return 0 <= (day.year - start.year) * 12 + day.month - start.month < _PERIOD_MONTHS[interval]
 
 
+KR_VOL_WAIT = 1.5      # 네이버 일봉의 거래량을 기다리는 시간(초)
+
+
 def _kr_day_volume(symbol, interval, meta, out):
-    """장이 끝난 뒤 오늘 봉의 거래량을 네이버 일봉의 값으로 바꾼다. 바꿨으면 True.
+    """장이 끝난 뒤 오늘 봉의 거래량을 네이버 일봉의 값으로 바꾼다. 바꿨으면 True, 네이버의 답을 받지 못했으면 None(곧 다시 받아 본다).
     Yahoo 는 장이 끝난 날 밤까지 마감 동시호가의 거래량을 두 번 더한 값을 준다(2026-12-10 삼성전자 36,290,680, 맞는 값 25,017,912). 다음 거래일이면 고쳐진다:
     다섯 종목의 지난 네 거래일 20개는 네이버와 모두 똑같았다. 주봉·월봉은 오늘 몫을 담은 줄을 합치기 전에 고친다."""
     m = _KR_RE.fullmatch(symbol)
@@ -706,15 +792,28 @@ def _kr_day_volume(symbol, interval, meta, out):
     day = _kr_day(t)
     if day != _kr_day(traded) or (_kr_day(now) == day and _kr_minute(now) < 930 + _kr_late(t)):
         return False
-    settled = _kr_day(now) != day or _kr_minute(now) >= 1080      # 시간외 거래까지 끝나면 더 바뀌지 않는다
+    settled = _kr_day(now) != day or _kr_minute(now) >= 1200      # 거래소 밖 시장(넥스트레이드)의 거래가 20:00 에 끝나면 더 바뀌지 않는다
+    box = {}
 
     def produce():
-        row = next((x for x in _naver_rows(m.group(1), day, day, timeout=6, retries=0) if x["date"] == day), None)
+        try:
+            row = next((x for x in _naver_rows(m.group(1), day, day, timeout=6, retries=0) if x["date"] == day), None)
+        except Exception:
+            return {"v": 0, "lost": True}
         return {"v": row["v"] if row and not row["noTrade"] else 0}
-    try:
-        v = cached("krvol|%s|%s" % (m.group(1), day), 6 * 3600, produce, ttl_of=lambda x: 6 * 3600 if settled and x["v"] else 300)["v"]
-    except Exception:
-        return False
+
+    def job():
+        try:
+            box.update(cached("krvol|%s|%s" % (m.group(1), day), 6 * 3600, produce, ttl_of=lambda x: 6 * 3600 if settled and x["v"] else 300))
+        except Exception:
+            box["lost"] = True
+    # 네이버가 답하지 않아도 차트를 오래 붙잡지 않는다. 늦게 온 값은 담아 두었다가 다음 번에 쓴다
+    th = threading.Thread(target=job, daemon=True)
+    th.start()
+    th.join(KR_VOL_WAIT)
+    v = box.get("v")
+    if v is None or box.get("lost"):
+        return None
     if not v or v == out["v"][-1]:
         return False
     out["v"][-1] = v
@@ -893,18 +992,22 @@ def open_part_map(ts, quote, off, start=None):
             days.setdefault(int(t + off) // 86400, []).append((int(t), v or 0.0, not (o == h == l == c)))
     for rows in days.values() if start is not None else ():
         if (rows[0][0] + off) % 86400 == start + 300:
-            rows.insert(0, (rows[0][0] - 300, 0.0, True))
+            rows.insert(0, (rows[0][0] - 300, None, True))      # None: 첫 5분봉이 아예 없음
     return {d: [[t, v] for t, v, _ in rows if t < rows[0][0] + 5400] for d, rows in days.items() if rows[0][2] and not rows[0][1]}
 
 
-def open_short(out, off, step, parts):
-    """첫 5분 거래량이 빠진 장 첫 봉의 번호들. 거래량이 나머지 5분봉의 합과 같을 때만(0.5% 안) 그렇다고 본다."""
+def open_short(out, off, step, parts, facts=None):
+    """첫 5분 거래량이 빠진 장 첫 봉의 번호들. 거래량이 나머지 5분봉의 합과 같을 때만(0.5% 안) 그렇다고 본다.
+    facts(_day_facts): 첫 5분봉이 아예 없는 날에 첫 봉의 시가가 일봉 시가와 같으면, 빠진 것이 아니라 그때까지 거래가 없던 것이다(거래가 뜸한 종목에 흔하다)."""
     found = []
     for i, n in _day_firsts(out, off):
         t, v = out["t"][i], out["v"][i]
         part = [x for x in parts.get(int(t + off) // 86400) or [] if t <= x[0] < t + step]
-        total = sum(x[1] for x in part)
+        total = sum(x[1] or 0.0 for x in part)
         if n > 1 and v and total and not part[0][1] and abs(v / total - 1) < 0.005:
+            o = ((facts or {}).get(int(t + off) // 86400) or [None])[0]
+            if part[0][1] is None and o and abs(out["o"][i] / o - 1) < 0.0005:
+                continue
             found.append(i)
     return found
 
@@ -1546,9 +1649,26 @@ def _yahoo_chart_raw(symbol, interval="1d", rng="1y", period1=None, period2=None
         # 마지막 봉의 바로 앞 줄이 비어서 왔는가(일봉 이상만 본다. 분봉은 거래가 없는 분이 비어 오는 것이 보통이다).
         # 가상자산은 날짜가 바뀐 직후 한동안 전날 봉이 비고, 처음 몇 분은 전날의 시가·고가·저가가 오늘 봉 자리에 온다.
         gap_before_last = (not intraday) and len(kept) >= 2 and kept[-1] - kept[-2] > 1
-        kr_tail, snap_last, vol_fixed = None, None, []
-        if interval in SPIKE_STEPS and out["t"] and _session_end_on(meta, out["t"][-1]):
-            vol_fixed = _fix_volumes(out, path, _clean_num(meta.get("gmtoffset")) or 0)
+        kr_tail, snap_last, vol_fixed, facts, checked, box = None, None, [], {}, None, {}
+        if intraday and period1 is None and out["t"] and any(out["v"]) and _session_end_on(meta, out["t"][-1]):
+            off = _clean_num(meta.get("gmtoffset")) or 0
+            before, last_day = list(out["v"]), int(out["t"][-1] + off) // 86400
+            asked = threading.Thread(target=lambda: box.update(days=_quiet(_day_facts, symbol, last_day)), daemon=True)
+            asked.start()
+            if interval in SPIKE_STEPS:
+                vol_fixed = _fix_volumes(out, path, off)
+            asked.join(DAY_FACTS_WAIT)
+            facts = dict(box.get("days") or {})
+            now_v, now_t = _clean_num(meta.get("regularMarketVolume")), _clean_num(meta.get("regularMarketTime"))
+            if last_day in facts:     # 저장해 둔 일봉은 30분까지 늦다. 오늘 거래량은 이 답에 든 것을 쓰고, 그것이 없으면 장이 끝난 날만 견준다
+                if now_v and now_t and int(now_t + off) // 86400 == last_day:
+                    facts[last_day] = [facts[last_day][0], max(now_v, facts[last_day][1] or 0)]
+                elif int(time.time() + off) // 86400 == last_day:
+                    facts[last_day] = [facts[last_day][0], 0]
+            if vol_fixed and facts:
+                vol_fixed = _undo_spikes(out, before, vol_fixed, facts, off)
+            if facts:
+                vol_fixed = sorted(set(vol_fixed) | set(_trim_to_day(out, facts, off)))
         open_missing = None
         if intraday and out["t"]:
             step, kr = INTERVAL_SEC[interval], _kr_item(symbol)
@@ -1558,13 +1678,13 @@ def _yahoo_chart_raw(symbol, interval="1d", rng="1y", period1=None, period2=None
                     parts = _open_parts(symbol, rng)
                 except UpstreamError:
                     lost = True
-            short = open_short(out, off, step, parts)
+            short = open_short(out, off, step, parts, facts)
             if kr:
                 try:
                     _kr_open_fill(kr, step, out, time.time(), short)
                 except Exception:
                     pass
-            short = [out["t"][i] for i in open_short(out, off, step, parts)]     # 채운 것은 빠진다
+            short = [out["t"][i] for i in open_short(out, off, step, parts, facts)]     # 채운 것은 빠진다
             if kr:
                 try:
                     kr_tail = _kr_tail_apply(symbol, kr, step, out)
@@ -1575,6 +1695,8 @@ def _yahoo_chart_raw(symbol, interval="1d", rng="1y", period1=None, period2=None
             else:
                 snap_last = _is_snapshot(out, len(out["t"]) - 1, step, _session_end_on(meta, out["t"][-1]))
             open_missing = _open_missing(out, meta)
+            if facts and open_missing:
+                checked = _day_check(out, facts, off, (_clean_num(meta["currentTradingPeriod"]["regular"]["start"]) + off) % 86400)
             if open_missing and step in OPEN_PART_STEPS and period1 is None:
                 open_missing.update(short=short, shortUnknown=lost)
         ev = r.get("events") or {}
@@ -1591,7 +1713,7 @@ def _yahoo_chart_raw(symbol, interval="1d", rng="1y", period1=None, period2=None
         out.update({
             "symbol": symbol, "interval": interval, "meta": {k: meta.get(k) for k in keep if k in meta},
             "adj": adj_out, "dividends": divs, "splits": splits, "droppedBars": dropped, "lastBarRepaired": repaired,
-            "gapBeforeLast": bool(gap_before_last), "liveRowMerged": merged, "patched": patched, "volumeFixed": vol_fixed, "dayVolumeFixed": day_volume, "openVolumeMissing": open_missing,
+            "gapBeforeLast": bool(gap_before_last), "liveRowMerged": merged, "patched": patched, "volumeFixed": vol_fixed, "dayVolumeFixed": day_volume, "openVolumeMissing": open_missing, "dayCheck": checked,
             "emptyLast": bool(ts) and not (kept and kept[-1] == len(ts) - 1) and not merged, "snapLast": snap_last, "krTail": kr_tail,
             "source": "Yahoo Finance (공개 차트 주소, 비공식)",
             "fetchedAt": int(time.time()),
@@ -1600,7 +1722,7 @@ def _yahoo_chart_raw(symbol, interval="1d", rng="1y", period1=None, period2=None
 
     # 정규장이 닫혀 있는 종목은 다음 장이 열리기 전까지 봉이 바뀌지 않는다. 그동안은 10분까지 둔다.
     # 한국 분봉의 장 끝을 아직 다 받지 못했으면 곧 다시 만든다.
-    return cached(key, ttl, produce, ttl_of=lambda v: ttl if (v.get("krTail") or {}).get("pending") else _ttl_closed(symbol, ttl, 600))
+    return cached(key, ttl, produce, ttl_of=lambda v: ttl if (v.get("krTail") or {}).get("pending") or v.get("dayVolumeFixed") is None else _ttl_closed(symbol, ttl, 600))
 
 
 MANY_MAX = 60   # 여러 종목을 한 번에 묻는 주소가 받는 최대 수(화면은 더 많으면 나눠 묻는다). 넘친 것은 cut 에 적어 돌려준다

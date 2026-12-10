@@ -14,6 +14,7 @@ import { parseSentence, sentenceHints, SENTENCE_EXAMPLES } from '../lib/sentence
 import { drawdownSeries } from '../lib/stats.js';
 import * as I from '../lib/indicators.js';
 import { warmRange, sliceTail } from '../lib/warmup.js';
+import { foldSnap } from '../lib/paper.js';
 import { JOURNAL_KEY, uid, cleanEntry } from '../lib/journal.js';
 import { paperCard } from './paperrun.js';
 
@@ -335,7 +336,7 @@ export default {
         note(`사서 보유는 ${s.custom ? '첫 봉의 시가' : atClose ? '첫 봉의 종가' : '첫 봉의 다음 봉 시가'}에 같은 비용으로 사서 끝까지 든 경우입니다.`),
         // 닫힌 사이의 값 차이는 손절로도 막을 수 없다. 하루 안에 닫는 줄 알고 쓰는 전략이라 몇 번이나 그랬는지 적는다
         breaks ? note(`주말이나 연휴처럼 하루 반 넘게 쉬는 동안 들고 있던 거래가 ${A.trades}건 가운데 ${breaks}건 있습니다.${p.enter < p.exit ? ' 그날 장이 평소보다 일찍 끝나 팔지 못하고 다음에 열린 날 첫 봉에서 판 경우입니다.' : ''} 쉬는 동안 벌어진 값 차이가 수익률에 들어 있습니다.`) : null,
-        tn ? note(`이 자료의 장 끝: ${tn.title}`) : null,
+        tn ? note(`분봉 자료에 대해: ${tn.title}`) : null,
         s.id === 'formula' ? volumeNotes(raw, `${st.entry} ${st.exit}`).map((x) => note(x)) : null,   // 전략 모음에는 거래량을 보는 전략이 없다
         risky ? note(`손절·익절·추적 손절·최대 보유로 나온 뒤에도 그 봉 종가에서 진입 조건이 참이면 ${atClose ? '같은 봉 종가' : '다음 봉 시가'}에 다시 들어갑니다. 이번 계산에서는 ${again ? `${again}번 그랬습니다` : '그런 적이 없었습니다'}.`) : null,
         warn('지난 자료에 규칙을 맞춰 본 결과입니다. 같은 규칙이 앞으로도 통한다는 뜻이 아니며, 사거나 팔라는 조언이 아닙니다.'),
@@ -362,12 +363,12 @@ export default {
           marks.push({ i: t.entryIdx - off, pos: t.dir > 0 ? 'below' : 'above', color: '--s3', title: `${t.dir > 0 ? '진입' : '공매도 진입'} ${fmt.price(t.entryPrice, ccy)}` });
           if (!t.open) marks.push({ i: t.exitIdx - off, pos: t.dir > 0 ? 'above' : 'below', color: '--s2', title: `청산 ${fmt.price(t.exitPrice, ccy)} (${rpct(t.ret, 1)}, ${t.reason})` });
         }
-        try { ov = sliceTail(overlaysFor(s, p, bars), bars.c.length, off); } catch (e) { ov = []; }
+        try { const b = foldSnap(bars); ov = sliceTail(overlaysFor(s, p, b), b.c.length, off); } catch (e) { ov = []; }
         mount(el.chartNote, h('div', { class: 'row' }, chip('--s3', '진입'), chip('--s2', '청산'), h('span', { class: 'muted' }, r.trades.length > shown.length ? `거래 ${r.trades.length}건 중 최근 ${shown.length}건만 표시` : `거래 ${r.trades.length}건 표시`)),
           note(`세모는 체결된 봉에 그립니다(${r.opts.execution === 'nextOpen' ? '신호가 난 봉의 다음 봉' : r.opts.execution === 'close' ? '신호가 난 그 봉' : '목표가에 닿은 봉'}). 차트를 한 번 누른 뒤 마우스 휠로 넓히고(또는 Ctrl·⌘ 와 함께 휠), 끌어서 옮깁니다. 거래 내역의 줄을 누르면 그 봉으로 옮겨 갑니다.`));
       } else mount(el.chartNote, note('계산 결과가 없어 가격만 보여 줍니다.'));
       chart.setConfig({ overlays: ov, markers: marks, currency: bars.currency, label: `${S.name} ${ivText} 백테스트` });
-      if (chartBars !== vis) { chartBars = vis; chart.setData(vis); chart.fit(Math.min(vis.c.length, 260)); }
+      if (chartBars !== vis) { chartBars = vis; const b = foldSnap(vis); chart.setData(b); chart.fit(Math.min(b.c.length, 260)); }
     }
 
     function tradeNodes() {

@@ -7,11 +7,12 @@
 //  - 이미 본 봉의 값이 뒤에 고쳐져 거짓이 참으로 바뀌면, 그 봉으로 한 번 울린다(그러지 않으면 조건이 계속 참이라 영영 울리지 않는다).
 //    다만 봉은 그대로인데 받은 기간이 달라져 바뀐 것(obv 처럼 첫 봉부터 쌓는 값)은 일어난 일이 아니므로 울리지 않는다(revised).
 //  - 지금 값 기준(live): 아직 끝나지 않은 봉의 지금 값으로 본다. 빨리 알 수 있지만 봉이 끝나기 전에 뒤집힐 수 있고,
-//    닫아 둔 사이에 참이 됐다가 거짓으로 돌아간 것은 알 수 없다.
+//    닫아 둔 사이에 참이 됐다가 거짓으로 돌아간 것은 알 수 없다. 해외 분봉은 마지막 줄이 값만 담은 줄(거래량 0)이라, 차트처럼 앞 봉에 합친 뒤에 본다(foldSnap).
+//    그 줄만 보면 거래량 조건은 영영 참이 되지 않고, 봉 안에서 스친 고가·저가도 놓친다.
 //  - 같은 봉(같은 때)으로는 한 번만 울린다. 조건이 계속 참이면 다시 울리지 않고, 거짓이 됐다가 다시 참이 될 때 울린다.
 //  - 봉의 시각은 세계시(tRaw)로 적는다. 액면분할이 있으면 봉을 알림을 만든 때의 값으로 되돌려 따진다(조건식의 가격은 적은 때의 뜻 그대로).
 import { evalFormula } from './strategies.js';
-import { usableEnd, BAR_SECONDS, gapHold, GAP_HOLD_TEXT, dataDelay, lateness, lateGap, dailyClosed, closedAt, rawT, tzOf, offsetAt, oldToRaw, sessionOn, splitScale, splitFactor, scaleBars, validHead, refOf } from './paper.js';
+import { usableEnd, BAR_SECONDS, gapHold, GAP_HOLD_TEXT, dataDelay, lateness, lateGap, dailyClosed, closedAt, rawT, tzOf, offsetAt, oldToRaw, sessionOn, splitScale, splitFactor, scaleBars, validHead, refOf, foldSnap } from './paper.js';
 import { isNum } from './stats.js';
 
 export { dailyClosed, closedAt, endFix } from './paper.js';
@@ -51,11 +52,12 @@ export function newAlert({ symbol, name, interval, expr, mode = 'closed', curren
   const text = String(expr || '').trim();
   if (!text) throw new Error('조건식이 비어 있습니다');
   if (!ALERT_INTERVALS.includes(interval)) throw new Error('알림은 1분봉에서 일봉까지만 걸 수 있습니다');
+  const live = mode === 'live', got = bars; if (live) bars = foldSnap(got, interval);
   const n = bars.t.length, T = rawT(bars); if (n < 3) throw new Error('봉이 너무 적어 걸 수 없습니다');
   const arr = evalFormula(text, bars);
-  const i = lastClosedIndex(bars, interval, nowSec), live = mode === 'live';
+  const i = lastClosedIndex(got, interval, nowSec);
   return { id: String(Math.round(nowSec * 1000)), v: 2, createdAt: Math.round(nowSec), symbol, name, interval, expr: text, mode: live ? 'live' : 'closed', currency, gmtoffset, tz: tzOf(bars),
-    seenT: live ? T[n - 1] : (i >= 0 ? T[i] : 0), state: live ? truthy(arr, n - 1) : truthy(arr, i), price: bars.c[n - 1], ref: i >= 0 ? seenBar(T, bars, i) : null, splits: [],
+    seenT: live ? T[n - 1] : (i >= 0 ? T[i] : 0), state: live ? truthy(arr, n - 1) : truthy(arr, i), price: bars.c[n - 1], ref: i >= 0 ? seenBar(rawT(got), got, i) : null, splits: [],
     fires: 0, lastFire: null, log: [], checkedAt: Math.round(nowSec), error: null };
 }
 
@@ -87,16 +89,16 @@ function missedAfter(bars, seenT, step) {
 // 돌려주는 값: { ok, error, state, seenT, price, fired: [{ t, price, late, lateWhy }], splits, ref, gap }  값(price)은 지금 시세의 값이다
 //  gap: { from, to, crossed } 봉을 받지 못해 따지지 못한 기간. crossed 면 그사이에 조건이 거짓에서 참으로 바뀐 것은 확실하다(언제인지는 모른다)
 // opt.gap: "뒤늦게"로 보지 않는 여유(초). 확인하는 쪽이 자기 확인 간격에 맞춰 넘긴다(lib/paper.js 의 lateness). opt.watch: 끊김 없이 확인해 온 때(watcher)
-export function checkAlert(a, bars, nowSec, opt = {}) {
-  const n = bars.t.length, T = rawT(bars); if (n < 2) return { ok: false, error: '봉이 너무 적습니다' };
+export function checkAlert(a, got, nowSec, opt = {}) {
+  const bars = a.mode === 'live' ? foldSnap(got, a.interval) : got, n = bars.t.length, T = rawT(bars); if (n < 2) return { ok: false, error: '봉이 너무 적습니다' };
   const step = BAR_SECONDS[a.interval] || DAY, price = bars.c[n - 1], wait = (message) => ({ ok: true, hold: true, message, state: !!a.state, seenT: a.seenT, price, fired: [] });
-  const sc = splitScale(a, bars), b = sc.hold ? bars : scaleBars(bars, sc.factor);
+  const sc = splitScale(a, got), b = sc.hold ? bars : scaleBars(bars, sc.factor), g = bars === got || sc.hold ? b : scaleBars(got, sc.factor), GT = rawT(got);
   let arr;
   try { arr = evalFormula(a.expr, b); } catch (e) { return { ok: false, error: String((e && e.message) || e) }; }
   // 제공처가 직전 봉을 비워 보낸 동안(lib/paper.js 의 gapHold)이나 분할이 덜 반영된 동안은 아무것도 바꾸지 않고 기다린다. 가격만 새로 적는다
   if (gapHold(bars, a.interval, nowSec)) return wait(GAP_HOLD_TEXT);
   if (sc.hold) return wait(sc.message);
-  const i = lastClosedIndex(bars, a.interval, nowSec), fired = [], more = { splits: sc.splits, ref: i >= 0 && (a.mode === 'live' || T[i] >= (a.seenT || 0)) ? seenBar(T, b, i) : a.ref || null };
+  const i = lastClosedIndex(got, a.interval, nowSec), fired = [], more = { splits: sc.splits, ref: i >= 0 && (a.mode === 'live' || T[i] >= (a.seenT || 0)) ? seenBar(GT, g, i) : a.ref || null };
   if (a.mode === 'live') {
     const state = truthy(arr, n - 1);
     return { ok: true, state, seenT: T[n - 1], price, fired: state && (!a.state || a.owed) ? [{ t: T[n - 1], price, late: false }] : [], ...more };
@@ -114,26 +116,28 @@ export function checkAlert(a, bars, nowSec, opt = {}) {
 
 // 확인 결과를 알림 기록에 반영한다(기록을 고친다). 새로 울린 것을 돌려준다.
 //  checkedAt 은 시세를 받아 실제로 따져 본 때다. 받지 못했으면 triedAt 만 적는다(그래야 그사이에 지나간 일을 "보고 있었다"고 잘못 적지 않는다).
-export const LIVE_REST = 900;
-// 울림이 참이 된 때. '지금 값'은 봉의 시각(일봉이면 장 시작)이 아니라 확인한 때다
-export const firedAt = (a, f) => (a.mode === 'live' && isNum(f.at) ? f.at : f.t);
+export const LIVE_REST = 900, LIVE_AWAY = 600;   // LIVE_AWAY: 확인이 이만큼 끊겼으면 화면을 닫아 두었던 것으로 본다
+// 울림이 참이 된 때. '지금 값'은 봉의 시각(일봉이면 장 시작)이 아니라 확인한 때다. 쉬느라 미뤄 울린 것(since)은 울린 때가 아니라 처음 참으로 본 때다
+export const firedAt = (a, f) => (a.mode === 'live' ? (isNum(f.since) ? f.since : isNum(f.at) ? f.at : f.t) : f.t);
 export function applyCheck(a, res, nowSec, logMax = 30) {
   a.triedAt = Math.round(nowSec);
   if (!res.ok) { a.error = res.error; a.hold = false; return []; }
-  const was = !!a.state && !a.owed;   // 이 결과를 셈하는 사이에 다른 탭이 먼저 참으로 적었으면 그 탭이 이미 울렸다
+  const was = !!a.state && !a.owed, prev = a.checkedAt;   // 이 결과를 셈하는 사이에 다른 탭이 먼저 참으로 적었으면 그 탭이 이미 울렸다
   a.checkedAt = a.triedAt;
   a.error = null; a.hold = !!res.hold; a.state = res.state; a.seenT = res.seenT; if (isNum(res.price)) a.price = res.price;
   if (res.hold && res.message) a.holdWhy = res.message; else delete a.holdWhy;
   if (res.splits) a.splits = res.splits; if (res.ref) a.ref = res.ref; if (res.gap) a.gap = { ...res.gap, at: a.triedAt };
   // 끝난 봉은 같은 봉으로 한 번만. '지금 값'은 일봉이면 하루 종일 같은 봉이라, 거짓이 됐다가 다시 참이 되면 또 울린다(checkAlert 가 바뀐 때만 준다).
-  // 값이 기준을 오르내리며 떨릴 때 확인할 때마다 울리지 않게 LIVE_REST 동안은 쉰다. 쉬느라 울리지 않은 것은 owed 로 적어 두고, 쉬는 시간이 끝났을 때도 참이면 그때 한 번 울린다
+  // 값이 기준을 오르내리며 떨릴 때 확인할 때마다 울리지 않게 LIVE_REST 동안은 쉰다. 쉬느라 울리지 않은 것은 참이 된 때와 그때 값을 owed 에 적어 두고, 쉬는 시간이 끝났을 때도 참이면 그때 한 번 울린다.
+  // 이때 기록에는 울린 때의 값이 아니라 적어 둔 때와 값을 쓰고 늦은 까닭을 남긴다: 쉬느라(rest), 그사이 닫아 두어서(away)
   const live = a.mode === 'live', have = new Set(live ? [] : (a.log || []).map((x) => x.t)), fresh = [];
   if (live && !res.hold && !res.state) delete a.owed;
   for (const f of res.fired) {
     if (have.has(f.t) || (live && was)) continue;
-    if (live && a.lastFire && nowSec - (a.lastFire.at || 0) < LIVE_REST) { a.owed = true; continue; }
-    delete a.owed;
+    if (live && a.lastFire && nowSec - (a.lastFire.at || 0) < LIVE_REST) { if (!a.owed || typeof a.owed !== 'object') a.owed = { t: f.t, price: f.price, at: Math.round(nowSec) }; continue; }
+    const o = live && a.owed && typeof a.owed === 'object' && isNum(a.owed.at) ? a.owed : null; delete a.owed;
     const rec = { t: f.t, price: f.price, at: Math.round(nowSec), late: !!f.late }; if (f.late && f.lateWhy) rec.lateWhy = f.lateWhy;
+    if (o) Object.assign(rec, { t: o.t, price: o.price, since: o.at, late: true, lateWhy: isNum(prev) && nowSec - prev > LIVE_AWAY ? 'away' : 'rest' });
     a.log = [rec, ...(a.log || [])].slice(0, logMax); a.fires = (a.fires || 0) + 1; a.lastFire = rec; fresh.push(rec); have.add(f.t);
   }
   return fresh;

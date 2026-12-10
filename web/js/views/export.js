@@ -3,9 +3,10 @@
 import { h, mount, fmt, card, note, fill, stat, button, segmented, checkbox, store, download, copyText, csv } from '../ui/dom.js';
 import { tradeStop } from '../lib/analysis.js';
 import { agentSnapshot } from '../lib/aiexport.js';
+import { foldSnap } from '../lib/paper.js';
 import { warmRange, splitPre } from '../lib/warmup.js';
 import { symbolTitle, loadCore, stopPrice } from './common.js';
-import { INTERVALS, RANGE_LABEL, isIntraday, tailNote, openVolumeNote, UNIT_NAME } from '../data/api.js';
+import { INTERVALS, RANGE_LABEL, isIntraday, tailNote, openVolumeNote, openPriceNote, UNIT_NAME } from '../data/api.js';
 
 const head = (t, sub) => h('div', { class: 'row', style: { width: '100%' } }, h('h3', null, t), sub ? h('span', { class: 'sub' }, sub) : null);
 const group = (label, control) => h('div', { class: 'field' }, h('span', { class: 'field-l' }, label), control);
@@ -36,7 +37,7 @@ export default {
 
     const drawOut = () => {
       if (!alive) return;
-      const halt = (core && core.stop) || tradeStop(b), tn = tailNote(b), notes = [UNIT_NAME[b.currency] && `값의 단위 ${b.currency}: ${UNIT_NAME[b.currency]}.`, tn && `${tn.text}.`, openVolumeNote(b), b.gapBeforeLast && '마지막 봉의 바로 앞 거래일은 값이 비어 있어 빠졌습니다.', b.droppedBars && `값이 빠진 봉 ${b.droppedBars}개는 뺐습니다.`, preNote, halt && `이 종목은 마지막 거래가 ${fmt.date(halt.t, b.gmtoffset)}로 ${halt.days}일 전입니다. 아래의 지표와 위험 값은 지금의 시장을 말해 주지 않습니다.${core ? stopPrice(core) : ''}`].filter(Boolean);
+      const halt = (core && core.stop) || tradeStop(b), tn = tailNote(b), notes = [UNIT_NAME[b.currency] && `값의 단위 ${b.currency}: ${UNIT_NAME[b.currency]}.`, tn && `${tn.text}.`, openPriceNote(b), openVolumeNote(b), b.gapBeforeLast && '마지막 봉의 바로 앞 거래일은 값이 비어 있어 빠졌습니다.', b.droppedBars && `값이 빠진 봉 ${b.droppedBars}개는 뺐습니다.`, preNote, halt && `이 종목은 마지막 거래가 ${fmt.date(halt.t, b.gmtoffset)}로 ${halt.days}일 전입니다. 아래의 지표와 위험 값은 지금의 시장을 말해 주지 않습니다.${core ? stopPrice(core) : ''}`].filter(Boolean);
       snap = agentSnapshot(b, { bars: n, symbol: sym, name: S.name, interval: S.interval, currency: b.currency, pre, notes });
       const t = current(), f = FORMS.find((x) => x[0] === form), sm = snap.summary;
       mount(el.out, h('div', { class: 'stats' }, stat('담은 봉', `${sm.bars}개`, `${ivName}봉 · 마지막 ${sm.lastTime}`), stat('글자 수', `${fmt.int(t.length)}자`, `${fmt.int(t.split('\n').length)}줄`), stat('대략의 토큰 수', `${fmt.int(Math.round(t.length / 4))}~${fmt.int(Math.round(t.length / 2))}`, '글자 수 ÷ 4 ~ ÷ 2로 어림'),
@@ -54,7 +55,7 @@ export default {
       const text = csv(rows);
       mount(el.raw, h('div', { class: 'row' }, button(`원자료 CSV 내려받기 (${fmt.int(b.c.length)}행)`, () => download(`${sym}_${S.interval}_${S.range}_ohlcv.csv`, text, 'text/csv;charset=utf-8')), button('복사', () => copyText(text)), h('span', { class: 'muted' }, size(text))),
         note(`받은 봉 전체(${fmt.bar(b.t[0], b.gmtoffset, intraday)} ~ ${fmt.bar(b.t[b.t.length - 1], b.gmtoffset, intraday)})의 시가·고가·저가·종가·거래량입니다. 시각은 거래소 현지 시각입니다. 가격은 액면분할만 반영한 값이고, `,
-          hasAdj ? 'adjclose 열은 배당까지 반영한 수정 종가입니다.' : '이 봉 간격에는 배당까지 반영한 수정 종가(adjclose)가 없어 넣지 않았습니다.', b.droppedBars ? ` 값이 빠진 봉 ${b.droppedBars}개는 뺐습니다.` : '', ' 출처: Yahoo Finance(비공식 공개 자료).'));
+          hasAdj ? 'adjclose 열은 배당까지 반영한 수정 종가입니다.' : '이 봉 간격에는 배당까지 반영한 수정 종가(adjclose)가 없어 넣지 않았습니다.', b.droppedBars ? ` 값이 빠진 봉 ${b.droppedBars}개는 뺐습니다.` : '', b.snapFolded ? ' 출처가 마지막에 덧붙인 현재 값 한 줄은 마지막 봉에 합쳤습니다(차트와 같음).' : '', ' 출처: Yahoo Finance(비공식 공개 자료).'));
     };
     const drawTpl = () => mount(el.tpl, TEMPLATES.map(([title, make]) => { const q = make(info()), all = `${q}\n\n--- 자료 (${FORMS.find((x) => x[0] === form)[1]}) ---\n${form === 'csv' ? `${snap.summary.about.join('\n')}\n\n` : ''}${current()}`;
       return h('div', { class: 'step' }, h('h4', null, title), h('pre', { class: 'code', style: { whiteSpace: 'pre-wrap', maxHeight: '150px' } }, q),
@@ -73,7 +74,7 @@ export default {
     fill(el.out, async () => {
       // 차트 보기처럼 고른 기간보다 앞선 봉을 더 받아 지표를 계산한다. 앞선 봉을 못 받으면 빈칸이 남고 그 사실을 적는다
       const wr = warmRange(S.interval, S.range), long = wr ? ctx.bars(S.interval, wr).catch(() => null) : null;
-      b = await ctx.bars(); if (b.c.length < 3) throw new Error('봉이 너무 적어 요약을 만들 수 없습니다');
+      b = foldSnap(await ctx.bars(), S.interval); if (b.c.length < 3) throw new Error('봉이 너무 적어 요약을 만들 수 없습니다');
       const got = await long; if (!alive) return null; pre = splitPre(got, b);
       // 고른 기간이 자료의 처음이라 앞선 봉이 본래 없는 종목은 차트도 같은 봉으로 셈하므로 적지 않는다
       preNote = wr && !pre && !(got && got.t.length && got.t[0] >= b.t[0]) ? '앞선 봉을 받지 못해 고른 기간의 봉만으로 계산했습니다. 기간 첫머리의 지표와 신호는 차트와 다를 수 있습니다.' : '';

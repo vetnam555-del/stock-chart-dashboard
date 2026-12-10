@@ -9,7 +9,7 @@ import * as S2 from '../web/js/lib/strategies.js';
 import { investorChecklists } from '../web/js/lib/analysis.js';
 import { newAlert, checkAlert, applyCheck, LIVE_REST } from '../web/js/lib/alerts.js';
 import { foldSnap } from '../web/js/lib/paper.js';
-import { openVolumeNote } from '../web/js/data/api.js';
+import { openVolumeNote, openPriceNote } from '../web/js/data/api.js';
 
 const out = typeof print === 'function' ? print : console.log;
 let pass = 0, fail = 0; const fails = [];
@@ -69,8 +69,8 @@ section('분봉의 값만 담은 줄', () => {
 section('장 첫 봉이 없는 날', () => {
   const d0 = Date.UTC(2026, 11, 7) / 1000, day = (k, from) => [0, 1, 2, 3].map((i) => d0 + k * 86400 + from * 60 + i * 300), t = [...day(0, 0), ...day(1, 5), ...day(2, 5), ...day(3, 60)];
   const b = { symbol: '7203.T', interval: '5m', gmtoffset: 32400, meta: { currentTradingPeriod: { regular: { start: d0, end: d0 + 23400 } } }, openVolumeMissing: { days: 0, of: 4 }, t, o: t.map(() => 5), h: t.map(() => 6), l: t.map(() => 4), c: t.map(() => 5), v: t.map(() => 9) };
-  check('받은 4일 가운데 2일(한 시간 늦게 연 날은 세지 않음)', /^받은 4일 가운데 2일은 장을 연 직후의 봉이 없습니다/.test(openVolumeNote(b)), openVolumeNote(b));
-  check('다 있으면 글이 없음', openVolumeNote({ ...b, ...Object.fromEntries(['t', 'o', 'h', 'l', 'c', 'v'].map((k) => [k, b[k].slice(0, 4)])) }) === null);
+  check('받은 4일 가운데 2일(한 시간 늦게 연 날은 세지 않음)', /^받은 4일 가운데 2일은 장을 연 직후의 봉이 없습니다/.test(openPriceNote(b)), openPriceNote(b));
+  check('다 있으면 글이 없음', openPriceNote({ ...b, ...Object.fromEntries(['t', 'o', 'h', 'l', 'c', 'v'].map((k) => [k, b[k].slice(0, 4)])) }) === null);
 });
 
 section('식이 참이었던 봉 수', () => {

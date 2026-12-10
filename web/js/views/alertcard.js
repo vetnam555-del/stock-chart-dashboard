@@ -85,7 +85,7 @@ export function alertCard(ctx) {
     mount(logEl, log.length ? table({ maxHeight: 220, rows: log.slice(0, 40), caption: '울린 기록(최근 것부터, 알림마다 30건까지 보관)',
       columns: [{ key: 't', label: '참이 된 때', render: (r) => [loop.fireTime(r.a, r.f), loop.isNew(r.f.at) ? newTag() : null] }, { key: 'name', label: '종목', render: (r) => `${r.a.name} (${r.a.symbol})` }, { key: 'iv', label: '봉', render: (r) => ivName(r.a.interval) },
         { key: 'expr', label: '조건', render: (r) => h('code', null, r.a.expr) }, { key: 'price', label: '그때 값', align: 'r', render: (r) => fmt.price(r.f.price, r.a.currency) },
-        { key: 'at', label: '알린 때', render: (r) => `${fmt.ago(r.f.at)}${lateTail(r.f)}`, title: '뒤늦게: 조건이 참이 된 봉이 끝난 때보다 몇 분 넘게 지나서 알린 것. 대시보드를 닫아 둔 사이에 지나간 것입니다. 시세 늦음은 시세 제공처가 봉을 늦게 채워 보낸 경우, 시세를 받지 못함은 대시보드는 열려 있었지만 한동안 시세가 오지 않은 경우입니다' }] }) : null);
+        { key: 'at', label: '알린 때', render: (r) => `${fmt.ago(r.f.at)}${lateTail(r.f)}`, title: '뒤늦게: 조건이 참이 된 봉이 끝난 때보다 몇 분 넘게 지나서 알린 것. 대시보드를 닫아 둔 사이에 지나간 것입니다. 시세 늦음은 시세 제공처가 봉을 늦게 채워 보낸 경우, 시세를 받지 못함은 대시보드는 열려 있었지만 한동안 시세가 오지 않은 경우, 잇달아 울리지 않게 쉼은 바로 앞에 울린 지 15분이 지나지 않아 미룬 경우입니다. 미룬 알림에는 조건이 참이 된 때와 그때 값을 적습니다' }] }) : null);
   }
 
   mount(box,
