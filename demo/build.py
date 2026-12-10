@@ -30,11 +30,11 @@ def sub(p, pairs):
 
 
 REPO = "https://github.com/vetnam555-del/stock-chart-dashboard"
-CSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' https://api.binance.com https://api.upbit.com https://api.frankfurter.dev; object-src 'none'; base-uri 'none'; form-action 'none'"
+CSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' https://api.binance.com https://api.bithumb.com https://api.frankfurter.dev; object-src 'none'; base-uri 'none'; form-action 'none'"
 sub("index.html", [
     ('<meta charset="utf-8">', '<meta charset="utf-8">\n<meta http-equiv="Content-Security-Policy" content="%s">\n<meta name="description" content="브라우저에서 바로 써 보는 주식·가상자산 차트 분석 대시보드. 가상자산은 실제 시세, 주식은 지어낸 예시 값입니다.">' % CSP),
     ('찾기: 삼성전자, 005930, NVDA, 7203.T …"', '찾기: 비트코인, ETH, 예시전자, 예시반도체 …"'),
-    ('<header class="top">', '<p class="trial" role="note"><b>웹 체험판</b> 가상자산은 바이낸스·업비트의 <b>실제 시세</b>입니다. 이름에 \'예시\'가 붙은 회사·지수·ETF·선물은 <b>지어낸 값</b>입니다. <a href="%s" target="_blank" rel="noopener">실제 주식 시세로 쓰려면 내려받기</a></p>\n<header class="top">' % REPO),
+    ('<header class="top">', '<p class="trial" role="note"><b>웹 체험판</b> 가상자산은 바이낸스·빗썸의 <b>실제 시세</b>입니다. 이름에 \'예시\'가 붙은 회사·지수·ETF·선물은 <b>지어낸 값</b>입니다. <a href="%s" target="_blank" rel="noopener">실제 주식 시세로 쓰려면 내려받기</a></p>\n<header class="top">' % REPO),
     ('<script type="module" src="js/app.js"></script>', '<script type="module" src="demo/server.js"></script>\n<script type="module" src="js/app.js"></script>'),
 ])
 wr("css/style.css", rd("css/style.css") + "\n/* 웹 체험판 알림 줄 */\n.trial { padding: 6px 14px; background: var(--surface-3); border-bottom: 1px solid var(--border); font-size: 12px; }\n.trial a { font-weight: 600; text-underline-offset: 2px; }\n")
@@ -48,25 +48,30 @@ for x, y in [("const OFFLINE = \"대시보드 서버에 닿지 않습니다. 서
              ("const SP500 = ['^GSPC', 'S&P 500'];", "const SP500 = ['^GSPC', 'S&P 500(예시)'];"), ("KR: ['^KS11', '코스피']", "KR: ['^KS11', '코스피(예시)']"), ("JP: ['^N225', '닛케이 225']", "JP: ['^N225', '닛케이 225(예시)']"), ("['^KQ11', '코스닥'] : /", "['^KQ11', '코스닥(예시)'] : /")]:
     assert s.count(x) == 1, x; s = s.replace(x, y)
 i = s.index("export const SECTOR_ETFS"); j = s.index("({ symbol, name })", i); s = s[:j] + "({ symbol, name: `${name}(예시)` })" + s[j + len("({ symbol, name })"):]
+# 가상자산은 하루가 같은 시각에 바뀌는 같은 거래소의 값과 견준다(빗썸은 한국 시각 자정, 바이낸스는 세계시 자정). 비트코인은 지어낸 지수 대신 이더리움과 견준다
+x = "if (b[0] === s) b = SP500;"; assert s.count(x) == 1
+s = s.replace(x, "if (m === 'CRYPTO') { const won = /-KRW$/.test(s), q = won ? '-KRW' : '-USD', w = won ? '(원화)' : ''; b = /^BTC-/.test(s) ? [`ETH${q}`, `이더리움${w}`] : [`BTC${q}`, `비트코인${w}`]; }\n  if (b[0] === s) b = SP500;")
 wr("js/data/api.js", s)
 sub("js/app.js", [("okSaved ? saved.symbol : 'NVDA'", "okSaved ? saved.symbol : 'BTC-USD'"), ("(okSaved ? saved.symbol : '엔비디아')", "(okSaved ? saved.symbol : '비트코인')"),
                   ("'찾지 못했습니다. 야후 파이낸스 표기(예: 005930.KS, 7203.T, BTC-USD)를 그대로 넣고 Enter를 눌러도 됩니다.'", "'웹 체험판에 없는 종목입니다. 가상자산(비트코인, ETH …)과 예시 종목(예시전자, 예시반도체 …)만 열 수 있습니다. 실제 주식은 내려받아 쓰는 판에서 볼 수 있습니다.'"),
                   ("'시세는 거래소에 따라 15~20분 늦을 수 있습니다. '", "'가상자산은 실제 시세, 예시 종목은 지어낸 값입니다. '")])
 o = rd("js/views/options.js"); k = o.index("const EXAMPLES = ["); e = o.index("\n", k); wr("js/views/options.js", o[:k] + "const EXAMPLES = [['EXCHIP', '예시반도체'], ['EXSOFT', '예시소프트'], ['EXAUTO', '예시모터스'], ['SPY', '미국 대형주 ETF(예시)']];" + o[e:])
 
+sub("js/lib/macrostats.js", [("/-(USD|USDT|KRW)$/.test(s) ? 'UTC'", "/-KRW$/.test(s) ? 'Asia/Seoul' : /-(USD|USDT)$/.test(s) ? 'UTC'")])
 # 화면에 적힌 시세 출처의 이름: 체험판은 그곳에서 받지 않는다
 WORD = [(r"나스닥 (?:공개 자료|사이트)", "체험판 자료"), (r"나스닥 (?:공개 )?(?=종목 요약|요약|목록|산업 분류|시가총액|업종|표기|실적|기관|내부자|옵션)", "체험판 "), (r"나스닥(?! 종합| 100|\()", "체험판 자료"),
-        (r"Yahoo Finance|Yahoo|야후 파이낸스|야후", "체험판 자료"), (r"네이버 금융|네이버", "체험판 자료"), (r"체험판 자료 재무 시계열(?:\(비공식\)|, 비공식)", "지어낸 예시 재무제표"), (r"체험판 자료 재무제표", "체험판 재무제표"), (r"재무제표\(지어낸 예시 재무제표\)", "재무제표(지어낸 예시 값)"), (r" \(비공식\)", "")]
+        (r"Yahoo Finance|Yahoo|야후 파이낸스|야후", "체험판 자료"), (r"네이버 금융|네이버", "체험판 자료"), (r"체험판 자료 재무 시계열(?:\(비공식\)|, 비공식)", "지어낸 예시 재무제표"), (r"체험판 자료 재무제표", "체험판 재무제표"), (r"재무제표\(지어낸 예시 재무제표\)", "재무제표(지어낸 예시 값)"), (r" \(비공식\)", ""),
+        (r"업비트는 ", "빗썸은 "), (r"업비트와 ", "빗썸과 "), (r"업비트", "빗썸")]   # 업비트는 웹페이지의 요청을 10초에 한 번만 받아, 원화 시세를 빗썸에서 받는다
 JOSA = [("체험판 자료%s " % x, "체험판 자료%s " % y) for x, y in (("이", "가"), ("은", "는"), ("과", "와"), ("을", "를"))]
 # 이 판에서는 사실이 아닌 문장(늦은 시세, 비공식 주소, 출처 이름)
 LINE = {
     "js/views/options.js": [("옵션 시세는 체험판 자료가 쓰는 공개 주소에서 받습니다(비공식, 15분 이상 지연). 미국 상장 주식과 ETF만 있습니다.", "이 화면의 옵션 값은 옵션 이론식에 호가 폭을 붙여 지어낸 예시입니다. 예시 미국 주식과 ETF에만 있습니다."),
                             ("시세는 늦게 오는 값입니다. 체험판 자료 안내로는 15분 이상 늦고, 장이 끝난 뒤에는 마지막 호가가 그대로 남습니다. 체험판 자료가 쓰는 공개 주소에서 받는 비공식 자료라 예고 없이 막히거나 모양이 바뀔 수 있습니다.", "지어낸 예시 옵션입니다. 옵션 이론식에 호가 폭과 거래량을 붙여 만든 값이라, 실제 시장의 값과 아무 관계가 없습니다.")],
-    "js/views/orderbook.js": [("이 호가는 약 20분 늦은 값입니다(시세와 견줘 직접 잰 값). 더 새로운 가격은 위쪽 현재가를 보세요. 출처: 체험판 자료 호가(비공식 주소).", "지어낸 예시 호가입니다. 실제 시장의 호가가 아닙니다."), ("한국 주식은 체험판 자료의 호가 화면이 쓰는 주소(비공식)를 읽어 옵니다. 한국 주식은 매수·매도 5단계까지만 보이고, 호가가 약 20분 늦게 옵니다. 그래서 한국 주식의 모의 체결은 20분쯤 전의 호가로 계산한 것입니다.", "한국 주식은 지어낸 예시 호가를 보여 줍니다. 한국 주식은 매수·매도 5단계까지만 보입니다."),
+    "js/views/orderbook.js": [("ccy: 'KRW', fee: 0.05,", "ccy: 'KRW', fee: 0.25,"), ("이 호가는 약 20분 늦은 값입니다(시세와 견줘 직접 잰 값). 더 새로운 가격은 위쪽 현재가를 보세요. 출처: 체험판 자료 호가(비공식 주소).", "지어낸 예시 호가입니다. 실제 시장의 호가가 아닙니다."), ("한국 주식은 체험판 자료의 호가 화면이 쓰는 주소(비공식)를 읽어 옵니다. 한국 주식은 매수·매도 5단계까지만 보이고, 호가가 약 20분 늦게 옵니다. 그래서 한국 주식의 모의 체결은 20분쯤 전의 호가로 계산한 것입니다.", "한국 주식은 지어낸 예시 호가를 보여 줍니다. 한국 주식은 매수·매도 5단계까지만 보입니다."),
                               ("이 계산은 약 20분 늦게 온 호가로 한 것이라 지금 주문하면 값이 다를 수 있습니다.", "이 계산은 지어낸 예시 호가로 한 것입니다."), (" 한국 주식의 호가는 받은 시각보다 약 20분 앞선 값입니다.", ""), ("한국 주식(체험판 자료)', far", "한국 주식(예시)', far"), ("['krx', '한국 주식(체험판 자료)']", "['krx', '한국 주식(예시)']"), ("은 호가가 약 20분 늦고, 체결가가", "은 체결가가")],
     "js/views/heatmap.js": [("(미국 상장 종목은 체험판 자료, 한국 종목은 체험판 자료에서 받은 값. ETF는 펀드의 규모)", "(예시 종목의 시가총액도 지어낸 값)")],
-    "js/views/export.js": [("체험판 자료(비공식 공개 자료)", "웹 체험판(가상자산은 바이낸스·업비트의 실제 시세, 예시 종목은 지어낸 값)")],
-    "js/lib/report.js": [("자료: 체험판 자료, 체험판 자료, 구글 뉴스(모두 비공식 공개 자료). 시세는 거래소에 따라 15~20분 늦을 수 있고, 장중의 값은 장이 끝나기 전에 바뀝니다.", "자료: 웹 체험판. 가상자산은 바이낸스·업비트의 실제 시세이고, 이름에 예시가 붙은 종목과 지수는 지어낸 값입니다.")],
+    "js/views/export.js": [("체험판 자료(비공식 공개 자료)", "웹 체험판(가상자산은 바이낸스·빗썸의 실제 시세, 예시 종목은 지어낸 값)")],
+    "js/lib/report.js": [("자료: 체험판 자료, 체험판 자료, 구글 뉴스(모두 비공식 공개 자료). 시세는 거래소에 따라 15~20분 늦을 수 있고, 장중의 값은 장이 끝나기 전에 바뀝니다.", "자료: 웹 체험판. 가상자산은 바이낸스·빗썸의 실제 시세이고, 이름에 예시가 붙은 종목과 지수는 지어낸 값입니다.")],
     "js/views/macro.js": [("title: 'VIX 1년 추이', series: [{ name: 'VIX'", "title: '변동성 지수(예시) 1년 추이', series: [{ name: '변동성 지수(예시)'"), ("변동성 지수(VIX)'", "변동성 지수(예시)'"), ("지수·선물 시세는 거래소에 따라 15~20분 넘게 늦을 수 있고, 장이 닫힌 시장은 마지막 종가입니다.", "지수와 선물은 지어낸 예시 값입니다. 환율은 유럽중앙은행의 하루 한 번 기준환율, 금리는 이 페이지를 만든 날의 공식 통계입니다."), ("note('VIX는 S&P 500 옵션", "note('이 값은 예시 지수의 출렁임에서 지어낸 것입니다. 실제 VIX는 S&P 500 옵션"), ("name: '원유(WTI)'", "name: '원유(예시)'"), ("name: '천연가스'", "name: '천연가스(예시)'"), ("id: 'GC', name: '금'", "id: 'GC', name: '금(예시)'"), ("id: 'HG', name: '구리'", "id: 'HG', name: '구리(예시)'"), ("name: '옥수수'", "name: '옥수수(예시)'")],
     "js/lib/analysis.js": [("재무제표(지어낸 예시 값)'", "재무제표(지어낸 예시 값)'")],
 }
@@ -86,7 +91,7 @@ for d, _, fs in os.walk(os.path.join(OUT, "js")):
 assert not LINE, LINE.keys()
 # 체험판에 일부러 넣지 않은 자료는 오류 상자가 아니라 안내 글로 보여 준다
 sub("js/ui/dom.js", [("export const errorBox = (err, retry) => h(", "export const errorBox = (err, retry) => /웹 체험판에 넣지 않았습니다/.test(String((err && err.message) || err)) ? note(String((err && err.message) || err)) : h(")])
-sub("js/views/guide.js", [("const lines = (list) =>", "const TRIAL = '지금 보시는 것은 웹 체험판입니다. 아래 안내는 내려받아 쓰는 판을 기준으로 적은 것이라, 실제 주식 시세·뉴스·공시·경제 일정처럼 체험판에 없는 기능도 나옵니다. 체험판의 가상자산 시세는 바이낸스와 업비트, 환율은 유럽중앙은행 기준환율, 금리와 경제 통계는 이 페이지를 만든 날의 공식 통계입니다.';\nconst lines = (list) =>"),
+sub("js/views/guide.js", [("const lines = (list) =>", "const TRIAL = '지금 보시는 것은 웹 체험판입니다. 아래 안내는 내려받아 쓰는 판을 기준으로 적은 것이라, 실제 주식 시세·뉴스·공시·경제 일정처럼 체험판에 없는 기능도 나옵니다. 체험판의 가상자산 시세는 바이낸스와 빗썸, 환율은 유럽중앙은행 기준환율, 금리와 경제 통계는 이 페이지를 만든 날의 공식 통계입니다.';\nconst lines = (list) =>"),
     ("'쓰는 법, 용어 풀이, 내 자료, 자료의 출처와 한계')),", "'쓰는 법, 용어 풀이, 내 자료, 자료의 출처와 한계')), note(TRIAL),")])
 open(os.path.join(OUT, ".nojekyll"), "w").close()
 print("만듦:", OUT)

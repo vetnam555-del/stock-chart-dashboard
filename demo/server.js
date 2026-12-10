@@ -1,5 +1,5 @@
 // 웹에서 바로 여는 판(체험판)의 서버 대역. 화면이 부르는 /api/… 를 브라우저 안에서 받아 답한다.
-//  실제 값: 가상자산(바이낸스·업비트 공개 주소), 환율 기준값(유럽중앙은행, frankfurter.dev 로 받음), 국채 수익률·경제 통계(data/*.json. 만든 날의 공식 통계)
+//  실제 값: 가상자산(바이낸스·빗썸 공개 주소), 환율 기준값(유럽중앙은행, frankfurter.dev 로 받음), 국채 수익률·경제 통계(data/*.json. 만든 날의 공식 통계)
 //  지어낸 값: 이름에 '예시'가 든 회사·지수·ETF·선물. 기호와 날짜로 정한 난수라 언제 열어도 지난 값이 같다. 실제 시장과 아무 관계가 없다.
 const DAY = 86400, AT = Date.UTC(2026, 11, 1) / 1000, FROM = Date.UTC(2014, 0, 2) / 1000;   // AT: 예시 값이 기준값과 같아지는 날
 const REPO = 'https://github.com/vetnam555-del/stock-chart-dashboard';
@@ -152,20 +152,22 @@ async function binance(market, interval, range) {
   const list = await Promise.all(pages.slice(-60).map((s, i, all) => get(`https://api.binance.com/api/v3/klines?symbol=${market}&interval=${BN[interval]}&startTime=${s}${i < all.length - 1 ? `&endTime=${all[i + 1] - 1}` : ''}&limit=1000`, i < all.length - 1 ? 36e5 : 8000, '바이낸스')));
   const out = []; for (const k of list.flat()) { const b = { t: k[0] / 1000, o: +k[1], h: +k[2], l: +k[3], c: +k[4], v: +k[7] }; if (!out.length || b.t > out[out.length - 1].t) out.push(b); } return out;   // k[7]: 달러로 셈한 거래대금(야후의 가상자산 거래량과 같은 뜻)
 }
-let line = Promise.resolve(); const slow = (f) => { const p = line.then(f); line = p.catch(() => {}).then(() => new Promise((r) => setTimeout(r, 130))); return p; };   // 업비트는 1초에 열 번까지
-async function upbit(market, interval, range) {
-  const kind = { '1d': 'days', '1wk': 'weeks', '1mo': 'months' }[interval] || `minutes/${STEP[interval]}`, from = startOf(range), out = new Map(); let to = '';
-  for (let n = 0; n < 12; n++) { const url = `https://api.upbit.com/v1/candles/${kind}?market=${market}&count=200${to ? `&to=${encodeURIComponent(to)}` : ''}`, got = await (net.has(url) && Date.now() - net.get(url).at < (to ? 36e5 : 8000) ? net.get(url).p : slow(() => get(url, to ? 36e5 : 8000, '업비트'))); if (!got.length) break; for (const k of got) out.set(k.candle_date_time_utc, { t: Date.parse(`${k.candle_date_time_utc}Z`) / 1000, o: k.opening_price, h: k.high_price, l: k.low_price, c: k.trade_price, v: k.candle_acc_trade_price }); to = `${got[got.length - 1].candle_date_time_utc}Z`; if (got.length < 200 || Date.parse(to) / 1000 < from) break; }
+// 원화 시세는 빗썸에서 받는다. 업비트는 웹페이지가 보낸 요청을 10초에 한 번만 받아(응답 머리글 Remaining-Req: group=origin) 쓸 수 없다
+async function bithumb(market, interval, range) {
+  const kind = { '1d': 'days', '1wk': 'weeks', '1mo': 'months' }[interval] || `minutes/${STEP[interval]}`, from = startOf(range), span = 200 * SEC[interval], url = (to) => `https://api.bithumb.com/v1/candles/${kind}?market=${market}&count=200${to ? `&to=${new Date((to + 32400) * 1000).toISOString().slice(0, 19)}` : ''}`, ends = [], out = new Map();   // to: 한국 시각. 그 시각은 빼고 앞쪽을 준다
+  for (let to = Math.floor(now() / span) * span; to > from && ends.length < 90; to -= span) ends.push(to);
+  const take = (list) => { for (const k of list) out.set(k.candle_date_time_utc, { t: Date.parse(`${k.candle_date_time_utc}Z`) / 1000, o: k.opening_price, h: k.high_price, l: k.low_price, c: k.trade_price, v: k.candle_acc_trade_price }); };
+  take(await get(url(0), 8000, '빗썸')); for (let a = 0; a < ends.length; a += 8) { const got = await Promise.all(ends.slice(a, a + 8).map((to) => get(url(to), 36e5, '빗썸'))); got.forEach(take); if (got.some((g) => !g.length)) break; }
   return [...out.values()].sort((a, b) => a.t - b.t).filter((b) => b.t >= from - SEC[interval]);
 }
 async function coinBars(sym, interval, range) {
   const m = PAIR.exec(sym); if (!m) throw new Fail('체험판에서 열 수 없는 가상자산입니다'); if (!BN[interval]) throw new Fail('체험판에 없는 봉 간격입니다');
-  const kr = m[2] === 'KRW', bars = kr ? await upbit(`KRW-${m[1]}`, interval, range) : await binance(`${m[1]}${m[2] === 'USD' ? 'USDT' : m[2]}`, interval, range); if (!bars.length) throw new Fail('받은 봉이 없습니다'); return { bars, kr, base: m[1], quote: m[2] };
+  const kr = m[2] === 'KRW', bars = kr ? await bithumb(`KRW-${m[1]}`, interval, range) : await binance(`${m[1]}${m[2] === 'USD' ? 'USDT' : m[2]}`, interval, range); if (!bars.length) throw new Fail('받은 봉이 없습니다'); return { bars, kr, base: m[1], quote: m[2] };
 }
 async function coinChart(sym, interval, range) {
-  const { bars, kr, base, quote } = await coinBars(sym, interval, range), last = bars[bars.length - 1], d0 = Math.floor(now() / DAY) * DAY, year = await coinBars(sym, '1d', '1y').then((x) => x.bars, () => bars), today = year[year.length - 1], before = year[year.length - 2] || today, name = `${COIN[base] || base}${kr ? '(원화)' : ''}`, span = (a, b) => ({ timezone: 'UTC', start: a, end: b, gmtoffset: 0 });
-  const meta = { currency: kr ? 'KRW' : ['USDT', 'USDC'].includes(quote) ? 'USD' : quote, symbol: sym, exchangeName: kr ? 'UPB' : 'BNC', fullExchangeName: kr ? '업비트 실시간' : '바이낸스 실시간', instrumentType: 'CRYPTOCURRENCY', firstTradeDate: bars[0].t, regularMarketTime: Math.floor(now()), gmtoffset: 0, timezone: 'UTC', exchangeTimezoneName: 'UTC', regularMarketPrice: last.c, fiftyTwoWeekHigh: Math.max(...year.map((b) => b.h)), fiftyTwoWeekLow: Math.min(...year.map((b) => b.l)), regularMarketDayHigh: today.h, regularMarketDayLow: today.l, regularMarketVolume: today.v, longName: name, shortName: name, chartPreviousClose: before.c, previousClose: before.c, priceHint: 2, dataGranularity: interval, currentTradingPeriod: { pre: span(d0, d0), regular: span(d0, d0 + DAY - 60), post: span(d0 + DAY - 60, d0 + DAY - 60) }, hasPrePostMarketData: false };
-  return pack(sym, interval, bars, meta, { adj: interval === '1d' ? bars.map((b) => b.c) : null, source: kr ? '업비트 공개 시세' : '바이낸스 공개 시세(USDT 기준)' });
+  const { bars, kr, base, quote } = await coinBars(sym, interval, range), last = bars[bars.length - 1], z = kr ? 32400 : 0, zone = kr ? ['KST', 'Asia/Seoul'] : ['UTC', 'UTC'], d0 = Math.floor((now() + z) / DAY) * DAY - z, year = await coinBars(sym, '1d', '1y').then((x) => x.bars, () => bars), today = year[year.length - 1], before = year[year.length - 2] || today, name = `${COIN[base] || base}${kr ? '(원화)' : ''}`, span = (a, b) => ({ timezone: zone[0], start: a, end: b, gmtoffset: z });
+  const meta = { currency: kr ? 'KRW' : ['USDT', 'USDC'].includes(quote) ? 'USD' : quote, symbol: sym, exchangeName: kr ? 'BTH' : 'BNC', fullExchangeName: kr ? '빗썸 실시간' : '바이낸스 실시간', instrumentType: 'CRYPTOCURRENCY', firstTradeDate: bars[0].t, regularMarketTime: Math.floor(now()), gmtoffset: z, timezone: zone[0], exchangeTimezoneName: zone[1], regularMarketPrice: last.c, fiftyTwoWeekHigh: Math.max(...year.map((b) => b.h)), fiftyTwoWeekLow: Math.min(...year.map((b) => b.l)), regularMarketDayHigh: today.h, regularMarketDayLow: today.l, regularMarketVolume: today.v, longName: name, shortName: name, chartPreviousClose: before.c, previousClose: before.c, priceHint: 2, dataGranularity: interval, currentTradingPeriod: { pre: span(d0, d0), regular: span(d0, d0 + DAY - 60), post: span(d0 + DAY - 60, d0 + DAY - 60) }, hasPrePostMarketData: false };
+  return pack(sym, interval, bars, meta, { adj: interval === '1d' ? bars.map((b) => b.c) : null, source: kr ? '빗썸 공개 시세' : '바이낸스 공개 시세(USDT 기준)' });
 }
 
 // ---------------------------------------------------------------- 실제 값: 환율(유럽중앙은행 기준환율, 영업일마다 한 번)과 미국 국채 수익률
@@ -246,7 +248,7 @@ function earnings(sym) {
 async function orderbook(ex, sym, limit) {
   const at = () => Date.now() / 1000, n = Math.min(+limit || 20, 100);
   if (ex === 'binance') { const step = [5, 10, 20, 50, 100].find((k) => k >= n) || 100, j = await get(`https://api.binance.com/api/v3/depth?symbol=${encodeURIComponent(sym)}&limit=${step}`, 0, '바이낸스'), f = (l) => l.slice(0, n).map((x) => x.map(Number)); return { exchange: ex, symbol: sym, bids: f(j.bids), asks: f(j.asks), source: '바이낸스 공개 호가', extra: null, fetchedAt: at() }; }
-  if (ex === 'upbit') { const j = await get(`https://api.upbit.com/v1/orderbook?markets=${encodeURIComponent(sym)}`, 0, '업비트'), u = j[0].orderbook_units.slice(0, n); return { exchange: ex, symbol: sym, bids: u.map((x) => [x.bid_price, x.bid_size]), asks: u.map((x) => [x.ask_price, x.ask_size]), source: '업비트 공개 호가', extra: null, fetchedAt: at() }; }
+  if (ex === 'upbit') { const j = await get(`https://api.bithumb.com/v1/orderbook?markets=${encodeURIComponent(sym)}`, 0, '빗썸'), u = j[0].orderbook_units.slice(0, n); return { exchange: ex, symbol: sym, bids: u.map((x) => [x.bid_price, x.bid_size]), asks: u.map((x) => [x.ask_price, x.ask_size]), source: '빗썸 공개 호가', extra: null, fetchedAt: at() }; }
   const x = T[`${sym}.KS`] || T[`${sym}.KQ`]; if (!x) throw new Fail('웹 체험판에는 이 종목의 호가가 없습니다. 예시 종목(0001U0~0006U0)만 볼 수 있습니다', 409); const q = lastOf(x.sym), k = tickOf(x), u = Math.max(1, k(q.price * 1.004) - q.price > 0 ? [1, 5, 10, 50, 100, 500, 1000].filter((s) => q.price % s === 0 && s <= q.price * 0.004).pop() || 1 : 1), r = rnd(hash(x.sym) ^ Math.floor(now() / 3)), qty = () => Math.round((q.volume / 900) * (0.4 + r())) + 1, asks = [1, 2, 3, 4, 5].map((i) => [q.price + u * i, qty()]), bids = [0, 1, 2, 3, 4].map((i) => [q.price - u * i, qty()]), tot = (l) => l.reduce((s, z) => s + z[1], 0);
   return { exchange: 'krx', symbol: sym, bids, asks, source: '지어낸 예시 호가', extra: { prevClose: q.prev, totalAsk: tot(asks) * 3, totalBid: tot(bids) * 3 }, fetchedAt: at() };
 }
@@ -255,7 +257,7 @@ async function orderbook(ex, sym, limit) {
 const clean = (s) => String(s || '').toUpperCase().replace(/\s+/g, '');
 export function search(q) {
   const k = clean(q), out = []; if (!k) return { items: [], errors: [], partial: false };
-  for (const [c, name] of COINS) for (const [tail, what] of [['USD', ''], ['KRW', '(원화)']]) { const s = `${c}-${tail}`; if (clean(name).includes(k) || s.includes(k) || k === `${c}USDT`) out.push({ symbol: s, name: name + what, exchange: tail === 'KRW' ? '업비트 실시간' : '바이낸스 실시간', type: 'CRYPTOCURRENCY', via: '체험판' }); }
+  for (const [c, name] of COINS) for (const [tail, what] of [['USD', ''], ['KRW', '(원화)']]) { const s = `${c}-${tail}`; if (s === 'LTC-KRW') continue; if (clean(name).includes(k) || s.includes(k) || k === `${c}USDT`) out.push({ symbol: s, name: name + what, exchange: tail === 'KRW' ? '빗썸 실시간' : '바이낸스 실시간', type: 'CRYPTOCURRENCY', via: '체험판' }); }
   for (const x of Object.values(T)) if (clean(x.name).includes(k) || x.sym.includes(k) || (x.sector && clean(x.sector).includes(k))) out.push({ symbol: x.sym, name: x.name, exchange: '예시 값', type: x.type, via: '체험판' });
   if (!out.length && PAIR.test(k)) out.push({ symbol: k, name: k, exchange: '가상자산', type: 'CRYPTOCURRENCY', via: '체험판' });
   return { items: out.sort((a, b) => (b.symbol === k) - (a.symbol === k)).slice(0, 12), errors: [], partial: false };
@@ -282,7 +284,7 @@ export const ROUTES = {
   },
   caps(q) { const items = {}, skipped = []; for (const s of (q.symbols || '').split(',').filter(Boolean)) { const x = T[s]; if (x && x.shares && x.place !== 'JP') items[s] = { marketCap: Math.round(lastOf(s).price * x.shares), currency: PLACE[x.place].ccy, from: '예시', kind: x.type === 'ETF' ? 'aum' : 'cap' }; else skipped.push(s); } return { items, errors: {}, skipped, cut: [], source: '지어낸 예시 값', fetchedAt: Math.floor(now()) }; },
   'macro/us': () => file('macro_us'), 'macro/world': () => file('macro_world'), 'macro/growth': () => file('macro_growth'), 'macro/yields': () => file('yields'),
-  status: () => ({ ok: true, userAgent: '웹 체험판(서버 없음)', allowedHosts: ['api.binance.com', 'api.upbit.com', 'api.frankfurter.dev'], uptimeSec: Math.round(performance.now() / 1000), upstreamCalls: calls, cacheHits: 0, errors: 0, byHost: {}, recent: [], serverTime: Math.floor(now()) }),
+  status: () => ({ ok: true, userAgent: '웹 체험판(서버 없음)', allowedHosts: ['api.binance.com', 'api.bithumb.com', 'api.frankfurter.dev'], uptimeSec: Math.round(performance.now() / 1000), upstreamCalls: calls, cacheHits: 0, errors: 0, byHost: {}, recent: [], serverTime: Math.floor(now()) }),
 };
 let calls = 0, realFetch = null;
 export async function answer(path, params) {
