@@ -3626,6 +3626,19 @@ class Handler(SimpleHTTPRequestHandler):
         site = (self.headers.get("Sec-Fetch-Site") or "").lower()
         return bool(site) and site not in ("same-origin", "none")
 
+    def send_head(self):
+        # 브라우저가 가진 화면 파일은 날짜가 지금 파일과 똑같을 때만 그대로 쓰게 한다. 파이썬의 기본 동작은 '지금 파일이 더 오래됐으면 그대로 쓰기'라,
+        # 날짜가 앞선 사본(깃허브 ZIP, 되돌린 이전 판)으로 바꾸면 옛 파일과 새 파일이 섞여 화면이 깨진다
+        since = self.headers.get("If-Modified-Since")
+        if since:
+            try:
+                same = since == self.date_time_string(os.stat(self.translate_path(self.path)).st_mtime)
+            except OSError:
+                same = False
+            if not same:
+                del self.headers["If-Modified-Since"]
+        return super().send_head()
+
     def list_directory(self, path):
         # 폴더 목록은 보여 주지 않는다
         self.send_error(404, "not found")
