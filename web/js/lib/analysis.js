@@ -54,6 +54,13 @@ export function tradeStop(b, bench = null, nowSec = Date.now() / 1000) {
   return days > STALE_DAYS || behind > STALE_BARS ? { t, days } : null;
 }
 
+// 오래 멈춘 한국 종목의 마지막 값을 네이버 일봉의 마지막 종가와 견준다. 20% 넘게 다르면 { price, date }, 아니면 null
+// (2026-12-11 의 182400.KQ: Yahoo 47,981원, 네이버 3,670원. 멈춘 사이의 감자·병합을 한쪽만 반영하면 이렇게 된다)
+export function stopPriceGap(b, rows) {
+  const r = (rows || [])[(rows || []).length - 1], c = b.c[b.c.length - 1]; if (!r || !(r.c > 0) || !(c > 0)) return null;
+  return Math.abs(Math.log(c / r.c)) > Math.log(1.2) ? { price: r.c, date: r.date } : null;
+}
+
 // 앞에서부터 n 봉만 남긴 시세. 아직 끝나지 않은 마지막 봉을 빼고 셈할 때 쓴다(배열만 자르고 이름·통화 같은 나머지는 그대로 둔다).
 export function cutBars(b, n) {
   const len = b.c.length; if (n >= len) return b;
@@ -229,7 +236,7 @@ export function fundamentalLens(ratios, pio, { financial = null, fund = null, fx
   add('cashConv', '영업현금흐름/순이익', 'x', 1, 0.7, 0.5, '1배 넘으면 강세, 0.7배 미만이면 약세');
   add('per', 'PER', 'x', 40, 15, 1, '15배 미만이면 강세, 40배 넘으면 약세(업종에 따라 다름)', true);
   add('fcfYield', 'FCF 수익률', '%', 0.05, 0.015, 1, '잉여현금흐름(FCF) ÷ 시가총액. 5% 넘으면 강세, 1.5% 미만이면 약세');
-  if (pio) items.push(cite(item('피오트로스키 F 점수', `${pio.score} / ${pio.known}`, pio.known < 7 ? null : pio.score >= 7 ? 1 : pio.score <= 3 ? -1 : 0, 1, pio.known < 7 ? `아홉 항목 가운데 ${pio.known}개만 확인되어 세지 않음` : '7점 이상 강세, 3점 이하 약세'), { src: source, asOf: pio.date && pio.prevDate ? `연간(${pio.prevDate} → ${pio.date})` : twoYears(fund, 'NetIncome'), showAsOf: true, how: '두 회계연도의 재무제표로 아홉 가지를 예·아니오로 점검한 수' }));
+  if (pio) items.push(cite(item('피오트로스키 F 점수', `${pio.score} / ${pio.known}`, pio.known < 7 ? null : pio.score >= 7 ? 1 : pio.score <= 3 ? -1 : 0, 1, pio.known < 7 ? (fin ? `근거로 세지 않음: 금융업은 현금흐름·차입금 항목의 뜻이 달라 아홉 가지 가운데 ${pio.known}가지만 봄` : `아홉 항목 가운데 ${pio.known}개만 확인되어 세지 않음`) : '7점 이상 강세, 3점 이하 약세', fin ? 'skip' : 'empty'), { src: source, asOf: pio.date && pio.prevDate ? `연간(${pio.prevDate} → ${pio.date})` : twoYears(fund, 'NetIncome'), showAsOf: true, how: '두 회계연도의 재무제표로 아홉 가지를 예·아니오로 점검한 수' }));
   else if (pio === null) items.push(cite(item('피오트로스키 F 점수', '자료 없음', null), { src: source, how: '두 회계연도의 순이익·총자산·영업현금흐름이 모두 있어야 계산함' }));   // null 은 계산할 자료가 모자란 것, 아예 넘기지 않으면 줄을 만들지 않는다
   const last = dateSpan(items).split('~').pop();
   return { name: '재무', source, asOf: last ? `가장 최근 결산일 ${last}` : '', items, score: lensScore(items), bank };
@@ -586,8 +593,13 @@ export function yearAgo(points) {
   return { g: NaN, why: end.value > 0 ? '1년 전이 적자라 계산하지 않음' : prev.value > 0 ? '적자 전환' : '1년 전도 지금도 적자', loss: end.value <= 0, end, prev };
 }
 // bars: 추세 조건에 쓸 시세(끝난 봉까지). price: 가치 조건에 쓸 지금 주가
-export function investorChecklists({ ratios, fund, bars, dcfPerShare = NaN, price, marketUp = null, financial = null, pref = false }) {
-  const k = ratios ? ratios.byKey : {}, A = (fund && fund.annual) || {}, out = [], fin = !!(financial && financial.financial), bank = bankLike(financial, fund), S = ratios ? ratioState(ratios, fund) : {};
+export function investorChecklists({ ratios, fund, bars, dcfPerShare = NaN, dcfJump = null, price, marketUp = null, financial = null, pref = false }) {
+  const k = ratios ? ratios.byKey : {}, A = (fund && fund.annual) || {}, out = [], dcfItem = () => {
+    // 최근에 급히 늘어난 현금흐름으로 낸 값과 평균으로 낸 값의 판정이 갈리면 어느 쪽이라고 말할 수 없다
+    const label = 'DCF 주당 가치가 주가보다 25% 이상 높음', ok = isNum(dcfPerShare) && isNum(price) ? dcfPerShare >= price * 1.25 : null; if (ok === null || !dcfJump) return chk(label, isNum(dcfPerShare) ? `${num(dcfPerShare)} / ${num(price)}` : 'DCF 미계산', ok);
+    const avg = dcfJump.perShare > 0 ? num(dcfJump.perShare) : '0 이하', low = dcfJump.perShare >= price * 1.25;
+    return chk(label, `${num(dcfPerShare)} / ${num(price)} · 최근 현금흐름이 급히 늘어난 값이라${isNum(dcfJump.ratio) ? `(평균의 ${num(dcfJump.ratio, 1)}배)` : ''} 평균으로 셈하면 ${avg}${low === ok ? '' : '. 판정이 갈려 정하지 않음'}`, low === ok ? ok : null);
+  }, fin = !!(financial && financial.financial), bank = bankLike(financial, fund), S = ratios ? ratioState(ratios, fund) : {};
   const chk = (label, value, pass) => ({ label, value, pass: pass === null || (typeof pass === 'number' && Number.isNaN(pass)) ? null : !!pass });
   const cmp = (v, f) => (isNum(v) ? f(v) : null);
   // 값이 있으면 기준과 견주고, 없으면 까닭을 적는다. why = [글, 판정]: 적자처럼 조건을 못 채운 것이 분명하면 false, 알 수 없으면 null
@@ -601,7 +613,7 @@ export function investorChecklists({ ratios, fund, bars, dcfPerShare = NaN, pric
       test('ROE 15% 이상', k.roe, p1, (v) => v >= 0.15, noEq), test('영업이익률 15% 이상', k.opMargin, p1, (v) => v >= 0.15),
       debt(), bank ? chk('이자보상배율 5배 이상', '금융업이라 보지 않음', null) : test('이자보상배율 5배 이상', k.interestCover, x1, (v) => v >= 5),
       fin ? chk('잉여현금흐름 흑자', '금융업이라 보지 않음', null) : test('잉여현금흐름 흑자', k.fcfMargin, (v) => `매출의 ${pct(v)}`, (v) => v > 0), chk(niHist.length ? `최근 ${niHist.length}개 연도 순이익 모두 흑자` : '최근 여러 해 순이익 모두 흑자', allProfit === null ? '자료 부족' : allProfit ? '예' : '아니오', allProfit),
-      fin ? chk('DCF 주당 가치가 주가보다 25% 이상 높음', '금융업이라 계산하지 않음', null) : pref && isNum(dcfPerShare) ? chk('DCF 주당 가치가 주가보다 25% 이상 높음', `${num(dcfPerShare)} / ${num(price)} · 보통주와 우선주를 합친 평균값이라 우선주 주가와 견주지 않음`, null) : chk('DCF 주당 가치가 주가보다 25% 이상 높음', isNum(dcfPerShare) ? `${num(dcfPerShare)} / ${num(price)}` : 'DCF 미계산', isNum(dcfPerShare) && isNum(price) ? dcfPerShare >= price * 1.25 : null)] });
+      fin ? chk('DCF 주당 가치가 주가보다 25% 이상 높음', '금융업이라 계산하지 않음', null) : pref && isNum(dcfPerShare) ? chk('DCF 주당 가치가 주가보다 25% 이상 높음', `${num(dcfPerShare)} / ${num(price)} · 보통주와 우선주를 합친 평균값이라 우선주 주가와 견주지 않음`, null) : dcfItem()] });
     const gn = S.fx ? NaN : grahamNumber(ratios.eps, ratios.bvps), epsB = ratios.epsBasis ? ` · 주당순이익 ${num(ratios.eps)}(${ratios.epsBasis})` : '';
     out.push({ id: 'graham', name: '그레이엄식: 안전마진', items: [
       test('PER 15배 이하', k.per, x1, (v) => v <= 15, noPer), test('PBR 1.5배 이하', k.pbr, x2, (v) => v <= 1.5, noPbr),

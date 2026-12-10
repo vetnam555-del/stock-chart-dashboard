@@ -51,7 +51,7 @@ def raises(fn, status=None):
     return False
 
 
-REAL = {k: getattr(S, k) for k in ("get_json", "http_get", "_fetch_once")}
+REAL = {k: getattr(S, k) for k in ("get_json", "http_get", "_fetch_once", "_naver_rows")}
 
 
 def restore():

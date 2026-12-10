@@ -540,6 +540,33 @@ def _chart_rows(ts, quote, adj, daily=False, signed=False):
 SPIKE_STEPS = ("1m", "2m", "5m", "15m")
 
 
+def _running_totals(v):
+    """하루 안에 누적 거래량이 여러 번 섞인 것: {자리: 이웃 봉의 중앙값}. 보통 봉의 8배가 넘는 봉이 셋 이상이고, 저마다 앞의 보통 봉을 모두 더한 것보다 크며,
+    두 봉의 차이가 그 사이 보통 봉들의 합과 맞아야 한다(거래가 뜸한 종목의 큰 거래나 마감 단일가는 이 셈이 맞지 않는다).
+    장 전 거래가 섞인 아침의 누적값은 앞 봉 합의 1.25배가 넘어 하나씩 보면 놓치고, 놓친 것이 합에 들어가 그 뒤의 것까지 놓친다(2026-12-01 엔비디아 1분봉: 하루 합이 맞는 값의 6.4배)."""
+    live = sorted(x for x in v if x > 0)
+    if len(live) < 12:
+        return {}
+    base = live[len(live) // 2]
+    top = [k for k in range(2, len(v)) if v[k] > 8 * base]
+    if len(top) < 3:
+        return {}
+    for a, b in zip(top, top[1:]):
+        mid = sum(v[a + 1:b])
+        if not 0.9 * mid <= v[b] - v[a] <= 1.25 * mid + 6 * base:
+            return {}
+    skip, total, out = set(top), 0.0, {}
+    for k in range(len(v)):
+        if k not in skip:
+            total += v[k]
+            continue
+        if v[k] < 0.97 * total:
+            return {}
+        near = sorted(v[x] for x in range(max(0, k - 8), min(len(v), k + 9)) if x not in skip and v[x] > 0)
+        out[k] = near[len(near) // 2] if near else base
+    return out
+
+
 def _volume_spikes(out, off, big=8):
     """누적 거래량이 잘못 들어온 봉을 찾는다: {봉 번호: 이웃 봉의 중앙값}. 그날 앞 봉들의 합과 거의 같고(미국은 장 전 거래가 섞여 조금 크다) 이웃의 big 배를 넘는 것."""
     t, bad, i, n = out["t"], {}, 0, len(out["t"])
@@ -548,6 +575,8 @@ def _volume_spikes(out, off, big=8):
         while j < n and (t[j] + off) // 86400 == day:
             j += 1
         v, total = list(out["v"][i:j]), 0.0
+        for k, mid in _running_totals(v).items():
+            bad[i + k] = v[k] = mid
         for k in range(len(v)):
             if k >= 2 and total > 0 and 0.97 < v[k] / total < 1.25:
                 near = sorted(x for x in v[max(0, k - 6):k] + v[k + 1:k + 7] if x > 0)
@@ -661,6 +690,35 @@ def _same_period(interval, start, day):
     if interval == "1wk":
         return 0 <= (day - start).days < 7
     return 0 <= (day.year - start.year) * 12 + day.month - start.month < _PERIOD_MONTHS[interval]
+
+
+def _kr_day_volume(symbol, interval, meta, out):
+    """장이 끝난 뒤 오늘 봉의 거래량을 네이버 일봉의 값으로 바꾼다. 바꿨으면 True.
+    Yahoo 는 장이 끝난 날 밤까지 마감 동시호가의 거래량을 두 번 더한 값을 준다(2026-12-10 삼성전자 36,290,680, 맞는 값 25,017,912). 다음 거래일이면 고쳐진다:
+    다섯 종목의 지난 네 거래일 20개는 네이버와 모두 똑같았다. 주봉·월봉은 오늘 몫을 담은 줄을 합치기 전에 고친다."""
+    m = _KR_RE.fullmatch(symbol)
+    if not m or not out["t"] or not out["v"][-1] or interval not in ("1d", "1wk", "1mo", "3mo"):
+        return False
+    t, now = out["t"][-1], time.time()
+    traded = _clean_num(meta.get("regularMarketTime")) or 0
+    if interval != "1d" and t != traded:                         # 오늘 하루치만 담은 줄이 아니다
+        return False
+    day = _kr_day(t)
+    if day != _kr_day(traded) or (_kr_day(now) == day and _kr_minute(now) < 930 + _kr_late(t)):
+        return False
+    settled = _kr_day(now) != day or _kr_minute(now) >= 1080      # 시간외 거래까지 끝나면 더 바뀌지 않는다
+
+    def produce():
+        row = next((x for x in _naver_rows(m.group(1), day, day, timeout=6, retries=0) if x["date"] == day), None)
+        return {"v": row["v"] if row and not row["noTrade"] else 0}
+    try:
+        v = cached("krvol|%s|%s" % (m.group(1), day), 6 * 3600, produce, ttl_of=lambda x: 6 * 3600 if settled and x["v"] else 300)["v"]
+    except Exception:
+        return False
+    if not v or v == out["v"][-1]:
+        return False
+    out["v"][-1] = v
+    return True
 
 
 def _merge_live_row(interval, meta, out, adj_out):
@@ -825,13 +883,17 @@ def _open_missing(out, meta):
 OPEN_PART_STEPS = (900, 1800, 5400)    # 첫 5분치만 빠진 값이 오는 봉 간격(초)
 
 
-def open_part_map(ts, quote, off):
-    """Yahoo 의 5분봉 → {날: [[시각, 거래량], …]}. 값이 움직였는데 거래량이 0 인 첫 봉으로 시작한 날만, 처음 90분치를 담는다."""
+def open_part_map(ts, quote, off, start=None):
+    """Yahoo 의 5분봉 → {날: [[시각, 거래량], …]}. 값이 움직였는데 거래량이 0 인 첫 봉으로 시작한 날만, 처음 90분치를 담는다.
+    start: 장을 여는 때(하루 가운데 초). 주면 첫 5분봉이 아예 없는 날(일본 종목에 흔하다. 2026-12-10 에 재 봄: 60일 가운데 도요타 45일)도 거래량 0 인 첫 봉이 있는 것처럼 담는다."""
     days, cols = {}, [quote.get(k) or [] for k in ("open", "high", "low", "close", "volume")]
     for i, t in enumerate(ts):
         o, h, l, c, v = (_clean_num(x[i]) if i < len(x) else None for x in cols)
         if c is not None:
             days.setdefault(int(t + off) // 86400, []).append((int(t), v or 0.0, not (o == h == l == c)))
+    for rows in days.values() if start is not None else ():
+        if (rows[0][0] + off) % 86400 == start + 300:
+            rows.insert(0, (rows[0][0] - 300, 0.0, True))
     return {d: [[t, v] for t, v, _ in rows if t < rows[0][0] + 5400] for d, rows in days.items() if rows[0][2] and not rows[0][1]}
 
 
@@ -856,9 +918,10 @@ def _open_parts(symbol, rng):
                      timeout=8, retries=0)["chart"]["result"][0]
         ts, off = r.get("timestamp") or [], _clean_num((r.get("meta") or {}).get("gmtoffset")) or 0
         today = [t for t in ts if ts and int(t + off) // 86400 == int(ts[-1] + off) // 86400]
-        return {"days": open_part_map(ts, ((r.get("indicators") or {}).get("quote") or [{}])[0], off),
+        opens = _clean_num((((r.get("meta") or {}).get("currentTradingPeriod") or {}).get("regular") or {}).get("start"))
+        return {"days": open_part_map(ts, ((r.get("indicators") or {}).get("quote") or [{}])[0], off, (opens + off) % 86400 if opens and _session_end_on(r.get("meta"), opens) else None),
                 "early": not today or time.time() - today[0] < 7200 or time.time() - today[-1] > 8 * 3600}
-    return cached("open5|%s|%s" % (symbol, rng), 1800, produce, ttl_of=lambda v: 120 if v["early"] else 1800)["days"]
+    return cached("open5b|%s|%s" % (symbol, rng), 1800, produce, ttl_of=lambda v: 120 if v["early"] else 1800)["days"]
 
 
 def kr_open_volume(bar, minute, step, rows):
@@ -1470,6 +1533,7 @@ def _yahoo_chart_raw(symbol, interval="1d", rng="1y", period1=None, period2=None
         if repaired:
             dropped -= 1
             kept.append(len(ts) - 1)
+        day_volume = _kr_day_volume(symbol, interval, meta, out)
         merged = _merge_live_row(interval, meta, out, adj_out)
         if merged:
             kept.pop()
@@ -1527,7 +1591,7 @@ def _yahoo_chart_raw(symbol, interval="1d", rng="1y", period1=None, period2=None
         out.update({
             "symbol": symbol, "interval": interval, "meta": {k: meta.get(k) for k in keep if k in meta},
             "adj": adj_out, "dividends": divs, "splits": splits, "droppedBars": dropped, "lastBarRepaired": repaired,
-            "gapBeforeLast": bool(gap_before_last), "liveRowMerged": merged, "patched": patched, "volumeFixed": vol_fixed, "openVolumeMissing": open_missing,
+            "gapBeforeLast": bool(gap_before_last), "liveRowMerged": merged, "patched": patched, "volumeFixed": vol_fixed, "dayVolumeFixed": day_volume, "openVolumeMissing": open_missing,
             "emptyLast": bool(ts) and not (kept and kept[-1] == len(ts) - 1) and not merged, "snapLast": snap_last, "krTail": kr_tail,
             "source": "Yahoo Finance (공개 차트 주소, 비공식)",
             "fetchedAt": int(time.time()),

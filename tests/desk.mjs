@@ -137,11 +137,17 @@ const journalView = async () => {
 
 // ---------------------------------------------------------------- 일지 계획: 거래가 멈춘 종목의 주의 글
 const halted = async () => {
-  const V = (await import('../web/js/views/journal.js')).default, b = bars('005930.KS', 250), cutAt = clock / 1000 - 60 * DAY, says = async (x) => {
+  const V = (await import('../web/js/views/journal.js')).default, b = bars('005930.KS', 250), { tradeStop } = await import('../web/js/lib/analysis.js'), cutAt = clock / 1000 - 60 * DAY, says = async (x) => {
     const ctx = { state: { symbol: '001570.KS', name: '금양', interval: '1d', range: '1y' }, shared: {}, nameOf: (s) => s, daily: () => Promise.resolve(x), onQuote: () => () => {}, watch: { list: () => [], has: () => false }, go() {} }, root = new El('main'); document.body.childNodes = [root];
     const off = await V.render(root, ctx); await flush(); const t = root.textContent; off(); return t; };
   check('멈춘 종목은 마지막 거래 날짜를 적음', /마지막 거래가 2026-10-\d\d입니다\(6\d일 전\)\. 거래가 멈췄거나/.test(await says({ ...b, v: b.v.map((v, i) => (b.tRaw[i] < cutAt ? v : 0)) })));
   check('거래되는 종목에는 없음', !(await says(b)).includes('거래가 멈췄거나'));
+  // 멈춘 지 20일이 안 됐어도 비교 지수가 그 뒤로 5봉 넘게 움직였으면 종합 판단의 점검표처럼 알린다
+  const cut2 = clock / 1000 - 14 * DAY, half = { ...b, v: b.v.map((v, i) => (b.tRaw[i] < cut2 ? v : 0)) }, old = globalThis.fetch, asked2 = []; check('지수를 보기 전에는 모름', tradeStop(half, null, clock / 1000) === null);
+  globalThis.fetch = (url) => { asked2.push(url); const p = Object.fromEntries((url.split('?')[1] || '').split('&').map((x) => x.split('=').map(decodeURIComponent))), reply = (x) => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(x) });
+    if (url.startsWith('/api/kr/daily')) return reply({ rows: [{ date: '20261209', c: 5000, v: 0 }] });
+    const src = p.symbol === '001570.KS' ? half : b; return reply({ symbol: p.symbol, interval: '1d', t: src.tRaw, o: src.o, h: src.h, l: src.l, c: src.c, v: src.v, meta: { currency: 'KRW', gmtoffset: 32400, exchangeTimezoneName: 'Asia/Seoul', regularMarketTime: src.tRaw[src.tRaw.length - 1] } }); };
+  const t = await says(half); check('14일째 멈춘 종목도 점검표와 같이 알림', t.includes('거래가 멈췄거나'), [t.slice(0, 200), asked2]); check('출처끼리 마지막 값이 다르면 함께 알림', t.includes('마지막 값도 출처마다 다릅니다') && t.includes('네이버 금융은 5,000입니다'), (t.match(/마지막 값도.{0,160}/) || ['없음'])[0]); globalThis.fetch = old;
 };
 
 // ---------------------------------------------------------------- 히트맵: 시가총액을 기다리지 않고 먼저 그림, 받은 시각, 다시 받기
@@ -156,6 +162,9 @@ const heatmap = async () => {
   check('시가총액이 늦어도 등락은 먼저 보임', says('관심 종목 · 하루 등락') && says('시가총액을 받는 중입니다') && !says('칸 넓이는 시가총액에 비례합니다'), root.textContent.slice(0, 200)); check('받은 시각을 적음', /12:\d\d에 받은 값/.test(root.textContent) && !!again(), root.textContent.slice(0, 200));
   freeCaps(); await flush(); check('시가총액이 오면 넓이를 맞춤', says('칸 넓이는 시가총액에 비례합니다') && !says('시가총액을 받는 중입니다'));
   click(again()); await flush(); eq('다시 받기는 시세만 새로 묻고, 시가총액은 받아 둔 것을 씀', [sparks, capAsk, says('칸 넓이는 시가총액에 비례합니다')], [2, 1, true]);
+  const good = globalThis.fetch; globalThis.fetch = (url) => (url.startsWith('/api/spark') ? Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ items: { AAPL: { error: '실패' }, NVDA: { error: '실패' } }, fetchedAt: clock / 1000 }) }) : good(url));
+  click(again()); await flush(); check('모두 실패하면 받은 시각을 적지 않고 다시 받을 단추를 둠', says('값을 받지 못함') && !/에 받은 값/.test(root.textContent) && !!again(), root.textContent.slice(0, 200));
+  globalThis.fetch = good; click(again()); await flush(); check('다시 받으면 시각이 돌아옴', /12:\d\d에 받은 값/.test(root.textContent) && !says('값을 받지 못함'), root.textContent.slice(0, 200));
   off(); eq('떠나면 듣던 것을 거둠', repeats.length, 0); globalThis.setTimeout = oldTimer; globalThis.fetch = oldFetch;
 };
 

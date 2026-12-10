@@ -35,7 +35,7 @@ export function yearRow(last, input, r) {
 export function dcfRow(now) {
   const base = { key: 'dcf', group: 'worth' }; if (now.why) return { ...base, why: now.why };
   const { inp, result } = now, all = dcfSensitivity(inp, [-0.01, 0, 0.01].map((x) => inp.wacc + x), [-0.005, 0, 0.005].map((x) => inp.terminalGrowth + x)).flat().filter(isNum);
-  return { ...base, lo: Math.min(...all, result.perShare), hi: Math.max(...all, result.perShare), mid: result.perShare, info: { changed: now.changed, wacc: inp.wacc, growth: inp.growth, terminalGrowth: inp.terminalGrowth, terminalShare: result.terminalShare, date: now.date || '' } };
+  return { ...base, lo: Math.min(...all, result.perShare), hi: Math.max(...all, result.perShare), mid: result.perShare, info: { changed: now.changed, wacc: inp.wacc, growth: inp.growth, terminalGrowth: inp.terminalGrowth, terminalShare: result.terminalShare, date: now.date || '', jump: now.jump || null } };
 }
 // 비슷한 회사: 배수마다 따로 찍는다. 값이 있는 회사가 세 곳이 안 되는 배수는 그 한두 회사의 값 그대로라서 뺀다
 export function peersRow(pc) {
@@ -43,8 +43,9 @@ export function peersRow(pc) {
   if (pc.ok < MIN_PEERS) return { ...base, why: pc.ok ? `견줄 회사가 ${pc.ok}곳뿐입니다. 가치평가 보기에서 사업이 비슷한 회사를 ${MIN_PEERS}곳 이상 넣으면 나옵니다.` : '견줄 회사의 재무 자료를 받지 못했거나 비교군이 비어 있습니다.' };
   if (pc.thin) return { ...base, why: '저절로 고른 비교군에 크기가 비슷한 회사가 둘도 없습니다. 가치평가 보기에서 비슷한 회사를 직접 넣으면 나옵니다.' };
   const marks = pc.implied.filter((r) => r.n >= MIN_PEERS && r.perShare > 0).map((r) => ({ label: r.name, v: r.perShare, n: r.n, multiple: r.multiple })).sort((a, b) => a.v - b.v);
-  if (!marks.length) return { ...base, why: '비교군 배수로 계산할 수 있는 값이 없습니다(이 회사가 적자이거나, 값이 있는 회사가 세 곳이 안 됨).' };
-  return { ...base, lo: marks[0].v, hi: marks[marks.length - 1].v, marks, info: { ok: pc.ok, far: pc.far, left: pc.implied.length - marks.length } };
+  const big = (pc.extreme || []).map((x) => ({ name: x.name, multiple: x.multiple, max: x.max }));
+  if (!marks.length) return { ...base, why: big.length ? `${big.map((x) => `${x.name} 중앙값이 ${Math.round(x.multiple)}배`).join(', ')}로 너무 커서 뺐고, 나머지 배수로는 계산할 수 있는 값이 없습니다.` : '비교군 배수로 계산할 수 있는 값이 없습니다(이 회사가 적자이거나, 값이 있는 회사가 세 곳이 안 됨).' };
+  return { ...base, lo: marks[0].v, hi: marks[marks.length - 1].v, marks, info: { ok: pc.ok, far: pc.far, left: pc.implied.length - marks.length, big } };
 }
 export const targetRow = ({ value, why = '', ...info }) => ({ key: 'target', group: 'view', ...(isNum(value) && value > 0 ? { mid: value, info } : { why: why || '집계된 목표가가 없습니다.' }) });
 

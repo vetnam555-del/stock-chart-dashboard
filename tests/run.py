@@ -13,7 +13,8 @@ rel = lambda f: os.path.relpath(f, ROOT)   # jsc 는 한글이 든 전체 경로
 
 def run(cmd):
     t = time.time()
-    p = subprocess.run(cmd, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True, errors="replace")
+    # 화면의 시각은 보는 컴퓨터의 시간대로 나온다. 검사의 기대값은 한국 시각으로 적혀 있으므로 어디서 돌려도 한국 시간대로 돌린다
+    p = subprocess.run(cmd, cwd=ROOT, env=dict(os.environ, TZ="Asia/Seoul"), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True, errors="replace")
     return p.returncode, p.stdout, time.time() - t
 
 

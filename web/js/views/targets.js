@@ -2,7 +2,7 @@
 // 값은 그 보기들의 기본값과 같은 계산(lib/targets.js, common.js 의 dcfNow, peers.js)으로 낸다. 방식끼리 평균을 내지 않는다.
 import { h, mount, fmt, card, note, warn, table, chg, isNum, segmented, field, errorBox, loading, store } from '../ui/dom.js';
 import { getKrSummary, getEarnings, isUsListed, isKrListed, noReturns, UNIT_NAME, marketOf } from '../data/api.js';
-import { loadCore, loadValuation, dcfNow, shareBasisText, symbolTitle, stopText, hold, refetch, freshLine } from './common.js';
+import { loadCore, loadValuation, dcfNow, jumpText, shareBasisText, symbolTitle, stopText, hold, refetch, freshLine } from './common.js';
 import { peerSet, peerComps } from './peers.js';
 import { commonSymbol } from '../lib/krinfo.js';
 import { runSliced, monteCarloSteps } from '../lib/stats.js';
@@ -20,14 +20,14 @@ function infoText(r) {
   if (r.key === 'cone') return `최근 ${fmt.int(i.nUsed)}봉의 출렁임으로 만든 90% 범위. ${isNum(i.hit) ? `지난 ${fmt.int(i.n)}개 시점에서 같은 방법으로 내 보니, 실제 가격이 범위에 든 비율은 ${fmt.pct(i.hit, 0)}였습니다(90%에 가까울수록 믿을 만함).${i.hit < 0.8 ? ' 이 종목은 범위를 벗어난 일이 잦았으니, 실제 폭은 이보다 넓다고 보세요.' : ''}${i.separate < 30 ? ` 서로 겹치지 않는 구간은 약 ${fmt.int(i.separate)}개뿐이라 이 비율도 흔들립니다.` : ''}` : '봉이 모자라 지난날 얼마나 맞았는지는 재지 못했습니다.'}`;
   if (r.key === 'year') return `${i.all ? `받은 시세 전부(${fmt.int(i.n)}일)` : '최근 3년'}의 하루 수익률을 ${fmt.int(i.runs)}번 다시 뽑은 90% 범위. 그동안 오른 종목은 높게, 내린 종목은 낮게 나옵니다. 지금보다 낮게 끝난 경우는 ${fmt.pct(i.loss, 0)}.`;
   if (r.key === 'dcf') return `${i.changed ? `직접 바꾼 값 ${i.changed}개가 든 가정` : '기본 가정'}: 첫해 성장 ${fmt.pct(i.growth, 1)}, 할인율 ${fmt.pct(i.wacc, 1)}, 영구 성장 ${fmt.pct(i.terminalGrowth, 1)}. 범위는 할인율 ±1%p, 영구 성장률 ±0.5%p로 바꿨을 때입니다.${i.terminalShare > 0.75 ? ` 먼 뒷날의 몫이 ${fmt.pct(i.terminalShare, 0)}라 가정에 크게 흔들립니다.` : ''}${i.date ? ` 현금흐름 자료: ${i.date}까지.` : ''}`;
-  if (r.key === 'peers') return `회사 ${i.ok}곳의 배수 중앙값을 이 회사 실적에 곱한 값입니다.${i.far * 2 > i.ok ? ' 절반 넘는 곳이 크기가 10배 넘게 차이 나, 참고로만 보세요.' : ''}${i.left ? ` 값이 있는 회사가 세 곳이 안 되는 배수 ${i.left}가지는 뺐습니다.` : ''}`;
+  if (r.key === 'peers') return `회사 ${i.ok}곳의 배수 중앙값을 이 회사 실적에 곱한 값입니다.${i.far * 2 > i.ok ? ' 절반 넘는 곳이 크기가 10배 넘게 차이 나, 참고로만 보세요.' : ''}${i.left ? ` 값이 있는 회사가 세 곳이 안 되는 배수 ${i.left}가지는 뺐습니다.` : ''}${i.big.length ? ` 중앙값이 너무 커서 뺀 배수: ${i.big.map((x) => `${x.name} ${fmt.x(x.multiple, 0)}(${x.max}배 넘음)`).join(', ')}.` : ''}`;
   return `${i.from}${i.date ? `, ${i.date} 기준` : '(출처가 기준 날짜를 적지 않음)'}. 여러 분석가의 예상을 평균한 값이고, 맞는다는 보장은 없습니다.`;
 }
 
 export default {
   id: 'targets', title: '예상 가격', uses: ['symbol'],
   async render(root, ctx) {
-    const S = ctx.state, sym = S.symbol, rows = new Map(); let H = 60, alive = true, run = 0, v0 = null, basis = null;
+    const S = ctx.state, sym = S.symbol, rows = new Map(); let H = 60, alive = true, run = 0, v0 = null, basis = null, jump = null;
     const chart = h('div', { class: 'col' }), facts = h('div', { class: 'col tg-facts' }), core = hold(() => loadCore(ctx)), full = hold(() => loadValuation(ctx));
     const P = (x) => fmt.price(x, v0.bars.currency), ccy = () => { const c = v0.bars.currency; return UNIT_NAME[c] ? UNIT_NAME[c].replace(/\(.*$/, '') : c; }, gap = (x) => x / v0.px - 1;
     const link = (key) => h('a', { href: `#/${FROM[key]}/${encodeURIComponent(sym)}` }, NAME[key]);
@@ -49,6 +49,8 @@ export default {
           gr.map((g) => [h('div', { class: 'tg-row tg-group', style: { '--c': `var(${GROUP[g][0]})` } }, h('div', { class: 'tg-name', style: { padding: 0, whiteSpace: 'nowrap' } }, h('i'), GROUP[g][1]), track(), h('div')), show.filter((r) => r.group === g).map(line)]),
           edge(`tg-axis${A.ticks.length > 4 ? ' many' : ''}`, A.ticks.map((t) => h('span', { class: side(A.at(t)), style: { left: pc(A.at(t)) } }, t >= 1 && Number.isInteger(+t.toFixed(6)) ? fmt.int(t) : P(t))))),
         note(`단위: ${ccy()}. 세로줄은 현재가, 점은 그 방식이 낸 값, 옅은 띠는 범위, 짙은 띠는 가운데 절반입니다.${got.some((r) => A.out(r.hi) > 0 || A.out(r.mid) > 0) ? ' ▶는 현재가의 3배를 넘어 그림 밖에 있는 값이 있다는 표시이고, 숫자는 아래 표에 있습니다.' : ''}`)],
+      got.some((r) => r.key === 'cone' && r.mid < v0.px) ? note('통계적 전망 범위의 가운데 값이 현재가보다 낮은 것은 내린다는 예상이 아닙니다. 평균 수익률을 0으로 두고 셈하면 출렁임 때문에 늘 조금 낮게 나옵니다. 방향이 아니라 폭을 보세요.') : null,
+      jump && got.some((r) => r.key === 'dcf') ? warn('현금흐름 할인(DCF): ', jump) : null,
       sp ? h('p', null, sp.ratio < 1.005 ? '재무제표와 증권사로 본 값은 거의 같습니다.' : [`재무제표와 증권사로 본 값은 `, h('b', null, `${nm(sp.low)}부터 ${nm(sp.high)}까지 ${fmt.x(sp.ratio, 1)}`), ` 벌어져 있습니다. ${sp.low.v > v0.px ? '모두 현재가보다 높습니다.' : sp.high.v < v0.px ? '모두 현재가보다 낮습니다.' : '현재가는 그 사이에 있습니다.'}`]) : null,
       note('하나의 평균은 내지 않았습니다. 몇 달 뒤에 들 범위, 지금의 값어치, 남의 예상은 서로 다른 물음의 답이라 섞으면 근거 없이 정확해 보이기만 합니다. 어느 것도 앞날의 가격을 보장하지 않으며, 사거나 팔라는 뜻이 아닙니다.'));
       const span = (r) => h('div', null, r.marks ? r.marks.map((m) => h('div', null, `${m.label} ${P(m.v)} `, chg(gap(m.v), 0))) : isNum(r.lo) ? [h('div', null, `${P(r.lo)} ~ ${P(r.hi)}`), h('div', { class: 'muted' }, `${fmt.spct(gap(r.lo), 0)} ~ ${fmt.spct(gap(r.hi), 0)}`)] : '없음');
@@ -67,12 +69,12 @@ export default {
     const cone = async () => (v0.stop || noReturns(v0.bars) ? still('cone') : coneRow(v0.bars.c, v0.bars.t, H));
     const year = async (my) => { if (v0.stop || noReturns(v0.bars)) return still('year'); const i = yearInput(v0.bars.c, v0.bars.t), r = i.why ? null : await runSliced(monteCarloSteps(i.ret, i.opt), { alive: () => alive && my === run }); return alive && my === run ? yearRow(v0.px, i, r) : null; };
     const none = !EQUITY.includes(marketOf(sym)), NO_FUND = '회사가 아니라서 재무제표가 없습니다.';
-    const worth = async () => { if (none) return { key: 'dcf', group: 'worth', why: NO_FUND }; const v = await full(); if (alive) basis = v.F ? shareBasisText(v.F, v.bars.currency) : null; return dcfRow(dcfNow(v, store.get(`dcf:${sym}`, {}) || {})); };
+    const worth = async () => { if (none) return { key: 'dcf', group: 'worth', why: NO_FUND }; const v = await full(); const now = dcfNow(v, store.get(`dcf:${sym}`, {}) || {}); if (alive) { basis = v.F ? shareBasisText(v.F, v.bars.currency) : null; jump = now.jump ? jumpText(v.F, now.jump, v.bars.currency, v0 && v0.px) : null; } return dcfRow(now); };
     const peers = async () => {
       if (none) return peersRow({ why: NO_FUND }); const v = await full(); if (!v.F) return peersRow({ why: dcfNow(v, {}).why });
       if (v.F.pref) return peersRow({ why: `우선주라서 넣지 않았습니다. 배수로 본 값은 보통주와 우선주를 가리지 않은 한 주의 값이라 이 우선주와 바로 견줄 수 없습니다.` });
       if (!v.F.sameCurrency) return peersRow({ why: '재무제표 통화를 주가 통화로 바꿀 환율을 받지 못했습니다.' });
-      const set = await peerSet(ctx, v), c = await peerComps(v, set.list, { how: set.how }); return peersRow({ ok: c.ok.length, far: c.away.length, thin: c.thin, implied: c.cm.implied });
+      const set = await peerSet(ctx, v), c = await peerComps(v, set.list, { how: set.how }); return peersRow({ ok: c.ok.length, far: c.away.length, thin: c.thin, implied: c.cm.implied, extreme: c.cm.extreme });
     };
     const target = async () => {
       if (none) return targetRow({ why: '회사가 아니라서 증권사 목표가가 없습니다.' });

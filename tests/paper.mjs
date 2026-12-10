@@ -239,7 +239,7 @@ section('받을 수 있는 기간보다 오래 이어 가기', () => {
     eq(`${name}: 이어 계산한 장부 = 한 번에 돌린 것`, ledger(run), w.trades.map((x) => `${whole.t[x.entryIdx]}@${x.entryPrice.toFixed(6)}>${x.open ? 'open' : `${whole.t[x.exitIdx]}@${x.exitPrice.toFixed(6)}`}`).join('|'));
     check(`${name}: 자리를 여러 번 옮겼고 멈추거나 어긋난 적이 없음`, moves >= 2 && bad === 0 && w.trades.length >= 8, [moves, bad, w.trades.length]);
     near(`${name}: 시작부터의 자산도 같음`, ev.equity, w.equity[w.equity.length - 1], 1e-9); near(`${name}: 사서 보유도 같음`, ev.bench, w.bench[w.bench.length - 1], 1e-9);
-    eq(`${name}: 지나간 봉 수`, ev.barsSince, end - (strat.custom ? S0 + 1 : S0));
+    eq(`${name}: 지나간 봉 수`, ev.barsSince, end - S0);
     check(`${name}: 곡선은 시작부터 끝까지, 저장하는 점은 240개까지`, ev.curve.t[0] <= rows[S0 + 1][0] && ev.curve.t[ev.curve.t.length - 1] === whole.t[end] && run.ck.curve.length <= 240 && ev.curve.t.every((x, i, a) => !i || x > a[i - 1]), [ev.curve.t[0] - t, run.ck.curve.length]);
   }
   // 들고 있는 동안에는 옮길 수 없다 → 기한을 넘기면 멈춘다

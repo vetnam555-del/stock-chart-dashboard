@@ -366,6 +366,13 @@ export function evalFormula(text, bars) {
   return arr.map(T);
 }
 
+// 끝난 봉(to 까지) 가운데 최근 span 개에서 식이 참이었던 횟수. { hit, of, kind }  kind: 'never' 한 번도 없음, 'often' 절반 넘게, '' 그 사이
+// 뜻과 다르게 쓴 식은 대개 한 번도 참이 아니거나 거의 늘 참이다
+export function trueCount(on, from, to, span = 252) {
+  const a = Math.max(from, to - span + 1), of = Math.max(0, to - a + 1); let hit = 0; for (let i = a; i <= to; i++) if (on[i]) hit++;
+  return { hit, of, kind: !of ? '' : !hit ? 'never' : hit > of / 2 ? 'often' : '' };
+}
+
 // 수식의 값을 숫자 그대로 받는다(지표 값을 차트에 그릴 때)
 export function evalSeries(text, bars) {
   const v = evalNode(parse(tokenize(String(text || '').trim())), makeEnv(bars));

@@ -4,7 +4,7 @@ import { h, mount, fmt, card, note, fill, stat, button, segmented, checkbox, sto
 import { tradeStop } from '../lib/analysis.js';
 import { agentSnapshot } from '../lib/aiexport.js';
 import { warmRange, splitPre } from '../lib/warmup.js';
-import { symbolTitle } from './common.js';
+import { symbolTitle, loadCore, stopPrice } from './common.js';
 import { INTERVALS, RANGE_LABEL, isIntraday, tailNote, openVolumeNote, UNIT_NAME } from '../data/api.js';
 
 const head = (t, sub) => h('div', { class: 'row', style: { width: '100%' } }, h('h3', null, t), sub ? h('span', { class: 'sub' }, sub) : null);
@@ -28,7 +28,7 @@ export default {
     const S = ctx.state, sym = S.symbol, ivName = (INTERVALS.find((x) => x[0] === S.interval) || [0, S.interval])[1];
     let n = +store.get('export:n', 120); if (![60, 120, 250].includes(n)) n = 120;
     let form = store.get('export:form', 'text'); if (!FORMS.some((f) => f[0] === form)) form = 'text';
-    let pretty = false, b = null, pre = null, preNote = '', snap = null, alive = true;
+    let pretty = false, b = null, pre = null, preNote = '', snap = null, alive = true, core = null;
     const el = { ctl: h('div', { class: 'row' }), out: h('div', { class: 'col' }), raw: h('div', { class: 'col' }), tpl: h('div', { class: 'col' }) };
     const current = () => (form === 'text' ? snap.text : form === 'csv' ? snap.csv : pretty ? JSON.stringify(JSON.parse(snap.json), null, 1) : snap.json);
     const info = () => ({ name: S.name, symbol: sym, iv: ivName, n: snap.summary.bars });
@@ -36,14 +36,14 @@ export default {
 
     const drawOut = () => {
       if (!alive) return;
-      const halt = tradeStop(b), tn = tailNote(b), notes = [UNIT_NAME[b.currency] && `값의 단위 ${b.currency}: ${UNIT_NAME[b.currency]}.`, tn && `${tn.text}.`, openVolumeNote(b), b.gapBeforeLast && '마지막 봉의 바로 앞 거래일은 값이 비어 있어 빠졌습니다.', b.droppedBars && `값이 빠진 봉 ${b.droppedBars}개는 뺐습니다.`, preNote, halt && `이 종목은 마지막 거래가 ${fmt.date(halt.t, b.gmtoffset)}로 ${halt.days}일 전입니다. 아래의 지표와 위험 값은 지금의 시장을 말해 주지 않습니다.`].filter(Boolean);
+      const halt = (core && core.stop) || tradeStop(b), tn = tailNote(b), notes = [UNIT_NAME[b.currency] && `값의 단위 ${b.currency}: ${UNIT_NAME[b.currency]}.`, tn && `${tn.text}.`, openVolumeNote(b), b.gapBeforeLast && '마지막 봉의 바로 앞 거래일은 값이 비어 있어 빠졌습니다.', b.droppedBars && `값이 빠진 봉 ${b.droppedBars}개는 뺐습니다.`, preNote, halt && `이 종목은 마지막 거래가 ${fmt.date(halt.t, b.gmtoffset)}로 ${halt.days}일 전입니다. 아래의 지표와 위험 값은 지금의 시장을 말해 주지 않습니다.${core ? stopPrice(core) : ''}`].filter(Boolean);
       snap = agentSnapshot(b, { bars: n, symbol: sym, name: S.name, interval: S.interval, currency: b.currency, pre, notes });
       const t = current(), f = FORMS.find((x) => x[0] === form), sm = snap.summary;
       mount(el.out, h('div', { class: 'stats' }, stat('담은 봉', `${sm.bars}개`, `${ivName}봉 · 마지막 ${sm.lastTime}`), stat('글자 수', `${fmt.int(t.length)}자`, `${fmt.int(t.split('\n').length)}줄`), stat('대략의 토큰 수', `${fmt.int(Math.round(t.length / 4))}~${fmt.int(Math.round(t.length / 2))}`, '글자 수 ÷ 4 ~ ÷ 2로 어림'),
         stat('마지막 종가', fmt.price(sm.lastClose, b.currency), `${b.currency} · 직전 봉 대비 ${fmt.spct(sm.changePct / 100, 2)}`), stat('신호·캔들 모양', `${sm.eventsTotal != null ? sm.eventsTotal : sm.events.length} · ${sm.candlePatterns.length}건`, '담은 구간에서 찾은 것')),
         h('div', { class: 'row' }, button('복사', () => copyText(t), 'primary'), button(`내려받기 (.${f[2]})`, () => download(`${sym}_${S.interval}_최근${sm.bars}봉.${f[2]}`, t, f[3])), form === 'json' ? checkbox('들여쓰기 해서 보기(글자 수가 늘어남)', pretty, (v) => { pretty = v; drawOut(); }) : null),
         h('pre', { class: 'code', tabindex: 0, 'aria-label': '내보낼 글자' }, t),
-        note(sm.bars < n ? `이 기간에 받은 봉이 ${b.c.length}개뿐이라 모두 담았습니다. ` : '', [halt && `마지막 거래가 ${fmt.date(halt.t, b.gmtoffset)}로 ${halt.days}일 전인 종목입니다. 지표와 위험 값은 지금의 시장을 말해 주지 않습니다.`, preNote, snap.barNote, snap.blankNote].filter(Boolean).map((x) => `${x} `), '토큰 수는 AI마다 세는 법이 달라 어림값입니다(한글이 많으면 위쪽, 숫자·영문이 많으면 아래쪽에 가깝습니다).'));
+        note(sm.bars < n ? `이 기간에 받은 봉이 ${b.c.length}개뿐이라 모두 담았습니다. ` : '', [halt && `마지막 거래가 ${fmt.date(halt.t, b.gmtoffset)}로 ${halt.days}일 전인 종목입니다. 지표와 위험 값은 지금의 시장을 말해 주지 않습니다.${core ? stopPrice(core) : ''}`, preNote, snap.barNote, snap.blankNote].filter(Boolean).map((x) => `${x} `), '토큰 수는 AI마다 세는 법이 달라 어림값입니다(한글이 많으면 위쪽, 숫자·영문이 많으면 아래쪽에 가깝습니다).'));
       drawTpl();
     };
     const drawCtl = () => mount(el.ctl, group('담을 최근 봉 수', segmented([[60, '60'], [120, '120'], [250, '250']], n, (v) => { n = +v; store.set('export:n', n); drawOut(); }, '담을 최근 봉 수')), group('꼴', segmented(FORMS.map((f) => [f[0], f[1]]), form, (v) => { form = v; store.set('export:form', v); drawOut(); }, '꼴')),
@@ -77,7 +77,9 @@ export default {
       const got = await long; if (!alive) return null; pre = splitPre(got, b);
       // 고른 기간이 자료의 처음이라 앞선 봉이 본래 없는 종목은 차트도 같은 봉으로 셈하므로 적지 않는다
       preNote = wr && !pre && !(got && got.t.length && got.t[0] >= b.t[0]) ? '앞선 봉을 받지 못해 고른 기간의 봉만으로 계산했습니다. 기간 첫머리의 지표와 신호는 차트와 다를 수 있습니다.' : '';
-      drawCtl(); drawRaw(); setTimeout(drawOut, 0); return null;
+      drawCtl(); drawRaw(); setTimeout(drawOut, 0);
+      loadCore(ctx).then((a) => { if (alive && a.symbol === sym && a.stop) { core = a; drawOut(); } }).catch(() => {});   // 종합 판단과 같은 기준으로 본 '멈춘 종목'
+      return null;
     });
     return () => { alive = false; };
   },

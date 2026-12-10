@@ -118,7 +118,7 @@ source({"1d": answer(DAYS, 182400.0, CLOSE9),
         "1wk": answer([LASTWK, (D(7, 0), 193000.0, 193700.0, 180300.0, 182400.0, 40080727.0), (CLOSE9, 0.0, 0.0, 0.0, 182400.0, 0.0)], 182400.0, CLOSE9)})
 w = S.yahoo_chart("005930.KS", "1wk", "5y")
 check("삼성전자 주봉(실제로 온 줄 [0,0,0,182400,0]): 이번 주 봉에 합쳐짐", ohlc(w) == [193000.0, 193700.0, 180300.0, 182400.0, 40080727.0] and len(w["t"]) == 2 and w["liveRowMerged"], ohlc(w))
-check("장이 닫힌 때에는 네이버에 묻지 않음", not [x for x in asked if "basic" in x or x == "sise"], asked)
+check("장이 닫힌 때에는 네이버에 지금 값을 묻지 않음", not [x for x in asked if "basic" in x], asked)
 
 at("2026-12-07T20:00:00")                              # 월요일 밤: 이번 주 줄의 종가가 비고 0원 줄이 따라온다
 mon = kst("2026-12-07T15:30:20")
@@ -208,7 +208,7 @@ unchanged("기준가가 어제 종가와 다르면(권리락, 빠진 날) 오늘
 unchanged("네이버가 답하지 않으면 조용히 늦은 값과 그 시각", {"005930": S.UpstreamError("시간 초과", 504)})
 check("실패한 뒤 30초는 쉼", S._kr_live_rest[0] > S.time.time() + 20)
 unchanged("장이 열리기 전(08:50)에는 묻지 않음", now, when="2026-12-10T08:50:00")
-check("  (네이버 요청 0번)", not [x for x in asked if "basic" in x or x == "sise"], asked)
+check("  (지금 값 요청 0번)", not [x for x in asked if "basic" in x], asked)
 check("내림: 기준가 = 값 + 내린 폭", S.kr_live_parse(basic("181,000", "-1,400", "2026-12-10T09:05:00", name="FALLING"), kst("2026-12-10T09:05:30")) == {"price": 181000.0, "prev": 182400.0, "time": kst("2026-12-10T09:05:00")})
 
 at("2026-12-10T15:29:40")                              # 장이 끝난 뒤: Yahoo 의 종가가 올 때까지(20분쯤) 값이 뒤로 가지 않는다
@@ -473,6 +473,46 @@ check("에코프로비엠: 최근 12개월 감가상각비 51억(연간 709억) 
 check("연간과 맞으면 그대로", thin(709.0, 690.0, (170.0, 180.0)) == ([], True, 2, True))
 check("한 분기만 작으면 그 분기만 뺌", thin(709.0, 560.0, (10.0, 180.0)) == (["quarterly"], True, 1, True))
 check("출처가 직접 보낸 EBITDA 는 손대지 않음", thin(709.0, 51.0, (13.0, 18.0), derived=False) == ([], True, 2, True))
+
+# ---------------------------------------------------------------- 장이 끝난 날의 거래량(마감 동시호가가 두 번 들어감)
+print("장이 끝난 날의 거래량")
+CLOSE10, NAVER10 = kst("2026-12-10T15:30:10"), {"005930": [["20261210", 190000, 191700, 184100, 186700, 25017912, 45.97]]}
+TEN = (D(10), 190000.0, 191700.0, 184100.0, 186900.0, 36290680.0)
+WK = [LASTWK, (D(7, 0), 193000.0, 193700.0, 180300.0, 182400.0, 40080727.0), (CLOSE10, 190000.0, 191700.0, 184100.0, 186900.0, 36290680.0)]
+
+
+def closing(when, interval="1d", rows=None, today=NAVER10, symbol="005930.KS"):
+    at(when)
+    source({interval: answer(rows or DAYS + [TEN], 186900.0, CLOSE10)}, None, today)
+    return S.yahoo_chart(symbol, interval, "1y")
+
+
+d = closing("2026-12-10T20:00:00")
+check("일봉: 네이버 일봉의 거래량으로 바꿈, 값은 그대로", ohlc(d) == [190000.0, 191700.0, 184100.0, 186900.0, 25017912.0] and d["dayVolumeFixed"] is True, ohlc(d))
+d = closing("2026-12-11T08:00:00")
+check("다음 날 아침에도 바꿈", d["v"][-1] == 25017912.0, d["v"][-1])
+d = closing("2026-12-10T20:00:00", "1wk", WK)
+check("주봉: 오늘 몫만 바꿔서 합침", d["v"][-1] == 40080727.0 + 25017912.0 and d["liveRowMerged"], d["v"][-1])
+d = closing("2026-12-10T20:00:00", today={})
+check("네이버에 그날이 없으면 그대로", d["v"][-1] == 36290680.0 and d["dayVolumeFixed"] is False, d["v"][-1])
+d = closing("2026-12-10T20:00:00", today={"005930": [["20261210", 0, 0, 0, 186900, 0, 45.97]]})
+check("거래가 없었다는 답이면 그대로", d["v"][-1] == 36290680.0, d["v"][-1])
+at("2026-12-10T14:00:00")
+out = {"t": [D(10)], "v": [1000.0]}
+check("장중에는 바꾸지 않음", S._kr_day_volume("005930.KS", "1d", {"regularMarketTime": kst("2026-12-10T13:40:00")}, out) is False and out["v"] == [1000.0])
+at("2026-12-10T20:00:00")
+check("다른 나라 종목은 묻지 않음", S._kr_day_volume("AAPL", "1d", {"regularMarketTime": CLOSE10}, out) is False)
+
+print("첫 5분봉이 아예 없는 날")
+D0 = D(8)
+q5 = {k: [5.0, 6.0, 7.0] for k in ("open", "high", "low")}
+q5.update(high=[6.0, 7.0, 8.0], close=[5.5, 6.5, 7.5], volume=[100.0, 50.0, 70.0])
+TS = [D0 + 300, D0 + 600, D0 + 900]
+parts = S.open_part_map(TS, q5, 32400, 9 * 3600)
+check("거래량 0 인 첫 봉이 있는 것처럼 담음", list(parts.values()) == [[[D0, 0.0], [D0 + 300, 100.0], [D0 + 600, 50.0], [D0 + 900, 70.0]]], parts)
+check("15분봉의 거래량이 나머지 합과 같으면 빠진 날", S.open_short({"t": [D0, D0 + 900], "v": [150.0, 70.0]}, 32400, 900, parts) == [0])
+check("합보다 크면(첫 5분이 들어 있으면) 아님", S.open_short({"t": [D0, D0 + 900], "v": [300.0, 70.0]}, 32400, 900, parts) == [])
+check("장 여는 때를 모르면 예전대로", S.open_part_map(TS, q5, 32400) == {})
 
 S.get_json, S.http_get = REAL
 print("\n검산 결과: 통과 %d건, 실패 %d건" % (passed, failed))
