@@ -7,7 +7,7 @@ import { pivotPoints, periodPivots } from '../lib/indicators.js';
 import { riskLevels, realGaps } from '../lib/analysis.js';
 import { adjustBars } from '../lib/backtest.js';
 import { readJournal, planLines } from '../lib/journal.js';
-import { isIntraday, tailNote, openVolumeNote, marketOf, majorUnit, benchmarkFor, normalizeSymbol, isKrCode, searchSymbols, plainName, INTERVALS, RANGE_LABEL, INDEXES } from '../data/api.js';
+import { isIntraday, tailNote, openVolumeNote, openPriceNote, marketOf, majorUnit, benchmarkFor, normalizeSymbol, isKrCode, searchSymbols, plainName, INTERVALS, RANGE_LABEL, INDEXES } from '../data/api.js';
 import { foldSnap } from '../lib/paper.js';
 import { warmRange, splitPre, joinBars, sliceTail, shiftSignals, mergeQuote, coarseStep, barKind, midGap, indexOfTime, periodLastDay, headBars, asOfAlign, sameHours, compareBase, changeFrom, strengthFrom, yearLevels, emptyVolume } from '../lib/warmup.js';
 
@@ -114,6 +114,7 @@ export default {
       // 거래량을 쓰는 것이 켜져 있을 때만 거래량 자료의 흠을 알린다
       const volumeOn = st.profile || uses('vwma') || st.active.some((x) => (indicatorById(x.id) || {}).group === '거래량');
       if (volumeOn && marketOf(ctx.state.symbol) === 'CRYPTO' && isIntraday(bars.interval) && emptyVolume(bars.v) > 0.2) says.push(note('가상자산의 분봉·시간봉 거래량은 출처 값이 자주 비거나 일봉 합계와 달라 참고만 할 값입니다.'));
+      const firstNote = openPriceNote(bars); if (firstNote) says.push(note(firstNote));
       const openNote = volumeOn ? openVolumeNote(bars) : null; if (openNote) says.push(note(openNote));
       panes.unshift(...peerPanes(says));
       const markers = [], lines = [], n = bars.c.length, zones = [];

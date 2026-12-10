@@ -36,7 +36,7 @@ export const barTime = (a, t) => recTime(a, t, a.mode === 'live' || isIntraday(a
 
 export const fireTime = (a, f) => barTime(a, firedAt(a, f));
 
-const fireNews = (a, f) => ({ text: `조건 알림: ${a.name} (${a.symbol}) · ${a.expr} · ${fireTime(a, f)} · ${fmt.price(f.price, a.currency)}. 분석용 알림이며 매매 권유가 아닙니다.`, tag: `sd-alert-${a.id}-${firedAt(a, f)}` });
+const fireNews = (a, f) => ({ text: `조건 알림: ${a.name} (${a.symbol}) · ${a.expr} · ${fireTime(a, f)} · ${fmt.price(f.price, a.currency)}${f.lateWhy === 'rest' ? ' (15분 안에 또 참이 되어 미뤄 알림)' : ''}. 분석용 알림이며 매매 권유가 아닙니다.`, tag: `sd-alert-${a.id}-${firedAt(a, f)}` });
 // 닫아 둔 사이에 지나간 것(away)은 수만 알린다. 열려 있었는데 시세가 늦게 채워졌거나(data) 받지 못해(outage) 늦은 것은 내용까지 알린다
 function report(list, push = true) { const now = list.filter(([, f]) => f.lateWhy !== 'away'); news.tell(now.map(([a, f]) => fireNews(a, f)), list.length - now.length, push); }
 // 목록을 바꿔 들면서, 다른 탭이 먼저 적어 둔 울림이 있으면 이 탭에도 알림 글을 띄운다(그 탭은 가려져 있을 수 있다). 브라우저 알림은 적은 탭이 이미 띄웠다

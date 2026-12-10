@@ -15,7 +15,7 @@ export const ivName = (iv) => (INTERVALS.find((x) => x[0] === iv) || [iv, iv])[1
 
 // ---------------------------------------------------------------- 조건 알림 칸(alertcard.js)과 함께 쓰는 것
 // 뒤늦게 적은 까닭
-export const lateTail = (x) => (!x.late ? '' : x.lateWhy === 'data' ? ' · 뒤늦게(시세 늦음)' : x.lateWhy === 'outage' ? ' · 뒤늦게(시세를 받지 못함)' : ' · 뒤늦게');
+export const lateTail = (x) => (!x.late ? '' : x.lateWhy === 'data' ? ' · 뒤늦게(시세 늦음)' : x.lateWhy === 'outage' ? ' · 뒤늦게(시세를 받지 못함)' : x.lateWhy === 'rest' ? ' · 뒤늦게(잇달아 울리지 않게 쉼)' : ' · 뒤늦게');
 export const newTag = () => [' ', h('span', { class: 'pp-new' }, '새로')];
 export const notSavedWarn = (what) => warn(`저장 공간이 부족하거나 막혀 있어 새 ${what} 이 브라우저에 남기지 못하고 있습니다. 이 창을 닫으면 그사이의 기록은 사라집니다(다시 열면 시세를 받을 수 있는 기간 안에서 다시 계산합니다). 쓰지 않는 모의 운용이나 알림을 지우면 자리가 납니다.`);
 // 다시 그려도 보던 자리를 지킨다: 표의 스크롤과 자판 초점. parts 는 따로 그리는 부분들(맨 앞은 늘 있는 단추 줄)이고, 초점은 있던 부분 안에서만 찾는다.

@@ -39,7 +39,7 @@ const GO = '(?:\\s*(?:가(?=[면고는서며지])|오(?=[면고는며지])|갔|�
 const ENTRY_TAIL = '가(?=\\s*(?:대비|보다|에서|기준|의\\s|를|을|로|위|아래|밑|이상|이하|[-+]?\\d))';
 const WORDS = [
   // 잇는 말
-  ['그리고|동시에|and\\b|&+|(?:하|이)?면서|으면서|지만|(?:인|한|는|은)데', conn('and')],
+  ['그리고|동시에|and\\b|&+|(?:하|이|되)?면서|(?:있)?으면서|지만|(?:인|한|는|은)데', conn('and')],
   ['\\+(?=\\s)', conn('and')],
   ['또는|혹은|or\\b|\\|+|(?:이|하)?거나|(?:이|하)?든(?:지|가)', conn('or')],
   ['(?:이|하|되|있)?(?:고|며)(?!가)|으며', conn('and'), 'a'], ['있고|있으며|하고|하며|이고|이며', conn('and')],
@@ -70,6 +70,7 @@ const WORDS = [
   ['우상향', { k: 'slope', d: 1 }], ['우하향', { k: 'slope', d: -1 }], ['상승\\s*(?:추세|세)|강세', { k: 'trend', d: 1 }], ['하락\\s*(?:추세|세)|약세', { k: 'trend', d: -1 }],
   ['늘(?:어나|어난|어날|어났|어|었)?|증가|많아지|많아진|커지|커진', { k: 'inc', d: 1 }], ['줄(?:어들|어든|어|었)?|감소|적어지|작아지|작아진', { k: 'inc', d: -1 }],
   ['급증|폭증|폭발|터지|터진|터졌|터질|터져|실리|실린|실렸|실릴', { k: 'surge' }],
+  ['(?:동반|수반)(?:하(?:며|면서|고|여)?|한|된|되(?:며|면서|고|어)?|돼|해|했|됐)?', { k: 'with' }],
   ['양수|플러스|양(?=으로|이면|전환)', { k: 'sign', d: 1 }], ['음수|마이너스|음(?=으로|이면|전환)', { k: 'sign', d: -1 }],
   ['전환|바뀌|바뀐|바뀔|돌아서|돌아선|돌아설', { k: 'turn' }], ['반대', { k: 'opp' }],
   ['끝나|끝난|끝날|풀리|풀린|풀려|해소|사라지|사라진|사라져', { k: 'end' }],
@@ -241,9 +242,19 @@ function tidy(toks, api) {
   }
   // "그저께부터 5% 오르면", "3일 전부터 10% 내리면": 그때의 종가에서 잰 등락이다
   for (let i = 0; i + 1 < a.length; i++) if (a[i].k === 'ago' && a[i].n && a[i + 1].v === 'since') {
+    let z = i + 2; while (a[z] && (a[z].k === 'cont' || (a[z].k === 'fill' && !a[z].today))) z++;
+    // "3일 전부터 어제까지 하락하면": 어제까지 사흘이다
+    if (a[z] && a[z].k === 'ago' && a[z + 1] && a[z + 1].v === 'until') {
+      if (!(a[z].n >= 1 && a[z].n < a[i].n)) continue;
+      const g = { ...a[i], k: 'num', v: a[i].n - a[z].n + 1, u: '일', n: undefined, said: api.text.slice(a[i].s, a[z + 1].e) }; a.splice(i, z + 2 - i, a[z], a[z + 1], g, { k: 'consec', s: a[i + 1].s, e: a[i + 1].e, x0: a[i + 1].x0 }); continue;
+    }
+    for (let k = i + 2; k < z; k++) if (a[k].k === 'cont') a[k] = { ...a[k], k: 'fill' };   // "3일 전부터 계속"
     const M = []; for (let j = i + 2; a[j] && !/^(?:conn|act|after)$/.test(a[j].k); j++) if (MEAN(a[j])) M.push(a[j]);
-    if (M.length && M.every((t) => t.k === 'dir' && t.mv)) { const g = { ...a[i], k: 'num', v: a[i].n + 1, u: '일', n: undefined }; a.splice(i, 2, g, { k: 'consec', s: a[i + 1].s, e: a[i + 1].e, x0: a[i + 1].x0 }); continue; }   // "어제부터 하락하면": 어제와 오늘 이어서
-    if (M.some((t) => t.k === 'num' && t.u === '%' && !t.range) && M.some((t) => t.k === 'dir' && t.mv) && M.every((t) => (t.k === 'num' && t.u === '%') || t.k === 'dir' || t.k === 'neg')) a[i] = { ...a[i], k: 'num', v: a[i].n, u: '일', n: undefined };
+    if (M.some((t) => t.k === 'num' && t.u === '%' && !t.range) && M.some((t) => t.k === 'dir' && t.mv) && M.every((t) => (t.k === 'num' && t.u === '%') || t.k === 'dir' || t.k === 'neg')) { a[i] = { ...a[i], k: 'num', v: a[i].n, u: '일', n: undefined }; continue; }
+    // "어제부터 하락하면", "3일 전부터 양봉이면": 그날부터 지금 봉까지 날마다 이어진 것이다. 그날 하루만 보지 않는다
+    if (M.length && !M.some((t) => t.k === 'consec')) a.splice(i, 2, { ...a[i], k: 'num', v: a[i].n + 1, u: '일', n: undefined, said: api.text.slice(a[i].s, a[i + 1].e) }, { k: 'consec', s: a[i + 1].s, e: a[i + 1].e, x0: a[i + 1].x0 });
+    // "3일 전부터 3일 연속 하락하면": 이어진 날 수를 따로 말했으니 둘을 겹쳐 엉뚱한 식을 만들지 않고 모르는 말로 둔다
+    else if (M.length) a.splice(i, 2, { k: 'unk', s: a[i].s, e: a[i + 1].e, x0: api.text.slice(a[i].s, a[i + 1].e) });
   }
   // "월요일부터 수요일까지", "월요일~수요일": 사이의 요일도 모두
   for (let i = 0; i + 2 < a.length; i++) {
@@ -253,7 +264,33 @@ function tidy(toks, api) {
     a.splice(i, a.indexOf(end) - i + 1, ...days.map((d) => ({ k: 'wd', x0: `${d}요일`, s: f.s, e: end.e })));
   }
   for (const t of a) if (t.x0 == null) t.x0 = api.text.slice(t.s, t.e);
-  return nounOr(exclude(a, api));
+  return nounOr(exclude(loosen(a, api), api));
+}
+// "거래량을 동반한 20일선 돌파", "20일선을 거래량 2배 이상으로 돌파", "거래량이 급증한 날 상승하면": 거래량 조건과 가격 조건이 잇는 말 없이 붙어 있다. 둘로 나눈다
+function loosen(a, api) {
+  const gapT = (t) => /^(?:p|fill|pun)$/.test(t.k), and = (at, x0) => ({ k: 'conn', j: 'and', s: at, e: at, x0 }), nextM = (i) => { let j = i; while (a[j] && gapT(a[j])) j++; return a[j]; };
+  const head = (i) => { let s = i; while (s > 0 && !/^(?:conn|act|after)$/.test(a[s - 1].k) && !/^[()]$/.test(a[s - 1].x0)) s--; return s; };
+  const STATED = (t) => /^(?:inc|surge)$/.test(t.k) || (t.k === 'dir' && !t.mv) || (t.k === 'num' && (t.u === '배' || t.u === '%'));
+  for (let i = 0; i < a.length; i++) if (a[i].k === 'with') {
+    const t = a[i], C = a.slice(head(i), i), v = C.map((x) => x.k).lastIndexOf('vol'); if (v < 0) { a[i] = { ...t, k: 'unk' }; continue; }
+    const pre = C.slice(0, v).filter(MEAN), n = nextM(i + 1), add = [];
+    if (!C.slice(v + 1).some(STATED) && !(pre.length && pre[pre.length - 1].u === '배')) add.push({ k: 'dir', d: 1, s: t.s, e: t.e, x0: '많은' });
+    const ng = n && n.k === 'neg' && !n.ex ? a.indexOf(n) : -1, n2 = ng >= 0 ? nextM(ng + 1) : null; if (n2 && !/^(?:conn|act|after)$/.test(n2.k)) a.splice(ng + 1, 0, and(n.e, ''));   // "거래량을 동반하지 않은 돌파"
+    if (n && ng < 0 && !/^(?:conn|act|after)$/.test(n.k)) add.push(and(t.e, '')); a.splice(i, 1, ...(add.length ? add : [{ ...t, k: 'fill' }]));
+  }
+  // "거래량이 늘어난 날 …", "양봉인 날 …": 날은 앞말이 꾸미는 말이고, 뒤는 그날의 다른 조건이다. "…한 날은 빼고", "…한 날의 고가", "…한 날이 3일 연속"은 그대로 둔다
+  for (let i = 1; i < a.length; i++) if (a[i].k === 'fill' && /^날/.test(a[i].x0) && !(a[i + 1] && /^(?:of|subj|than|from|until|since)$/.test(a[i + 1].v))) {
+    const C = a.slice(head(i), i).filter(MEAN), last = C[C.length - 1], n = nextM(i + 1); if (!last || !DONE.test(last.k) || last.k === 'wd' || !n || !MEAN(n) || /^(?:act|neg|ban|none|consec)$/.test(n.k)) continue;
+    a[i] = { ...a[i], k: 'conn', j: 'and', day: 1 };
+  }
+  // "20일선을 거래량 2배 이상으로 돌파하면": 20일선은 거래량의 평균 기간이 아니라 돌파하는 선이다. 뒤로 옮겨 붙인다
+  for (let i = 1; i < a.length; i++) if (a[i].k === 'vol') {
+    const s = head(i), O = a.slice(s, i), M = O.filter(MEAN), l = M[M.length - 1]; if (!l || !/^(?:ma|hi|lo|bb|line)$/.test(l.k) || !M.every((t) => OPERAND.test(t.k) || t.k === 'band' || (t.k === 'num' && DAYU.test(t.u))) || !/^(?:obj|)$/.test(roleOf(O, l))) continue;
+    let j = i + 1, st = false; for (; j < a.length && a[j].k !== 'act' && !(st && (a[j].v === 'to' || a[j].j === 'and')); j++) if (STATED(a[j])) st = true;
+    const n = a[j] && (a[j].v === 'to' || a[j].j === 'and') ? nextM(j + 1) : null; if (!n || n.k !== 'dir' || !(n.x || n.mv)) continue;
+    const V = a.slice(i, j); a.splice(s, j - s + 1, ...V, and(a[j].s, ''), ...O);
+  }
+  return a;
 }
 const NOUNNEG = (t) => t.k === 'neg' && (t.ex || /^아[니닌닐님]/.test(t.x0));   // 앞의 이름씨를 통째로 부정하는 말: "…가 아니면", "… 빼고"
 const PT = (x0, s, o) => ({ k: 'pun', x0, s, e: s, ...o });
@@ -292,12 +329,12 @@ function nounOr(a) {
     const t = a[i], p = a[i - 1]; if (t.k !== 'p' || !/^(?:lo|la)$/.test(t.v)) continue;
     const gap = t.v === 'lo' && a[i + 1] && a[i + 1].j === 'comma' ? a.splice(i + 1, 1) : [], keep = () => { a.splice(i + 1, 0, ...gap); };   // "20일선 이탈이나, RSI 70 이상"
     const when = p.j === 'when', L = a.slice(left(when ? i - 1 : i), i).filter(MEAN), last = L[L.length - 1], e = right(i + 1), T = a.slice(i + 1, e).filter(MEAN);
-    const own = !T.some((x) => x.k === 'within') && (T.some((x) => x.k === 'consec') || (T.some((x) => x.k === 'num' && x.u === '%') && T.some((x) => x.k === 'dir' && x.mv)));   // "20일 신저가나 3일 연속 하락", "거래량 2배나 5% 이상 상승": 대상을 말하지 않아도 따로 선 조건이다
+    const own = !T.some((x) => x.k === 'within') && (T.some((x) => x.k === 'consec') || (T.some((x) => x.k === 'num' && x.u === '%') && T.some((x) => x.k === 'dir' && x.mv) && !(!last?.nw && T.some((x) => /^(?:hi|lo)$/.test(x.k) && !x.nw))));   // "20일 고점이나 60일 고점 대비 10% 하락"은 한 조건이다. "20일 신저가나 3일 연속 하락", "거래량 2배나 5% 이상 상승": 대상을 말하지 않아도 따로 선 조건이다
     const sub = T.find((x) => SUBJECT.test(x.k)) || (a.slice(i + 1, e).some((x) => x.today) && T[0]);   // "오늘 상승"은 대상을 말하지 않아도 종가의 움직임이다
     if (!last || !T.length || (last.k === 'wd' && T[0].k === 'wd') || !NAME(p)) { keep(); continue; }
     if (t.v === 'la') { if (!isPred(last) || negAt(e) < 0) continue; }                              // "역배열과 음봉은 빼고"는 둘 다 빼는 것이다
     else if (t.x0 === '이나' && (p.x0.charCodeAt(p.x0.length - 1) - 0xac00) % 28 === 0) { keep(); continue; }   // "이하이나"
-    else if (!(isPred(last) || (own && (last.nw || /^(?:hi|lo|bb)$/.test(last.k) || (last.u === '배' && L.some((x) => x.k === 'vol')))) || (sub && (last.nw ? !/^(?:hi|lo)$/.test(sub.k) : /^(?:hi|lo|bb)$/.test(last.k) ? !OPERAND.test(sub.k) && sub.k !== 'band' : last.u === '배' && L.some((x) => x.k === 'vol') && sub.k !== 'vol')))) { keep(); continue; }
+    else if (!(isPred(last) || (own && (last.nw || /^(?:hi|lo|bb)$/.test(last.k) || (last.u === '배' && L.some((x) => x.k === 'vol')))) || (sub && (last.nw ? !/^(?:hi|lo)$/.test(sub.k) : /^(?:hi|lo|bb)$/.test(last.k) ? (!OPERAND.test(sub.k) || (sub.k === 'px' && roleOf(a.slice(i + 1, e), sub) === 'subj')) && sub.k !== 'band' : last.u === '배' && L.some((x) => x.k === 'vol') && sub.k !== 'vol')))) { keep(); continue; }
     if (when) a[i - 1] = { ...p, k: 'fill', j: undefined };
     a[i] = { k: 'conn', j: 'or', nor: 1, s: t.s, e: t.e, x0: t.x0 }; any = true;
   }
@@ -327,6 +364,8 @@ const cmpN = (a, b, op, A, B, o = {}) => ({ t: 'cmp', a, b, op, AB: B ? [A, B] :
 const raw = (f, d, m = null) => ({ t: 'raw', f, d, m });
 const opOf = (d, x) => (x ? (d > 0 ? 'cross' : 'crossdown') : d > 0 ? '>' : '<');
 const grp = (t, xs, d, m) => ({ t, xs, d, m });
+// "5일선 또는 10일선이 20일선을 돌파하면"의 반대는 둘 다 20일선 아래에 있는 것이다. 같은 날 둘 다 내려가야 한다고 하면 팔 날이 거의 없다
+const orBack = (xs) => { const ms = xs.map((x) => (x.t === 'cmp' && /^cross/.test(x.op) && x.m === undefined ? cmpS(x.op === 'cross' ? '<' : '>', x.a, x.b) : mirrorOf(x))); const up = ms.some((m) => /^close > ref\(highest/.test(m)), dn = ms.some((m) => /^close < ref\(lowest/.test(m)); return ms.every(Boolean) && !(up && dn) ? ms.join(' and ') : null; };   // "신고가나 신저가"의 반대는 함께 참일 수 없다
 function str(n, inside = '') {
   if (n.t === 'cmp') return cmpS(n.op, n.a, n.b);
   if (n.t === 'raw') return n.f;
@@ -346,7 +385,7 @@ function inclusive(n, E) {
   const M = E.filter(MEAN), I = M.filter(INCL); if (!I.length || !/^(?:cmp|and|or)$/.test(n.t) || n.op === '?') return n;
   const vals = new Set(); for (const t of I) for (const q of [M[M.indexOf(t) - 1], t.op ? M[M.indexOf(t) + 1] : null]) if (q && q.k === 'num') for (const v of [q.v, q.only]) if (v != null) vals.add(Math.abs(v));
   const q0 = M.findIndex((t, i) => i && INCL(t) && M[i - 1].k === 'num');   // "5% 이상 높으면"의 높은 방향만 말한다
-  const all = M.every((t, i) => t.k !== 'dir' || INCL(t) || t.mv || (q0 >= 0 && i > q0)), pct = M.some((t) => t.k === 'num' && t.u === '%'), hit = (x, many) => (/^-?\d+(?:\.\d+)?$/.test(x.b) ? vals.has(Math.abs(+x.b)) : all && !(many && pct && !/^[\d.]+ \* /.test(x.b)));
+  const all = M.every((t, i) => t.k !== 'dir' || INCL(t) || t.mv || (q0 >= 0 && i > q0)), pct = M.some((t) => t.k === 'num' && t.u === '%'), lvl = M.some((t, i) => INCL(t) && i && M[i - 1].k === 'num' && M[i - 1].u !== '%'), hit = (x, many) => (/^-?\d+(?:\.\d+)?$/.test(x.b) ? vals.has(Math.abs(+x.b)) : all && !(many && lvl && /^ref\((?:highest|lowest)/.test(x.b)) && !(many && pct && !/^[\d.]+ \* /.test(x.b)));
   const word = (d, up) => d && d.replace(/ 위$/, ' 이상').replace(/ 아래$/, ' 이하').replace(/ 넘게 (오름|내림)$/, ' 이상 $1').replace(/%보다 적게 (오름|내림)$/, '% 이하로 $1').replace(/배 넘음$/, '배 이상').replace(/보다 (?:많음|적음)$/, up ? ' 이상' : ' 이하');
   const go = (x, many) => { if (x.t !== 'cmp') return x.xs ? { ...x, xs: x.xs.map((y) => go(y, true)) } : x; if (!/^[<>]$/.test(x.op) || !hit(x, many)) return x; return { ...x, op: `${x.op}=`, d: word(x.d, x.op === '>') }; };
   const r = go(n, false); if (r.t !== 'cmp' && r.xs.some((x, i) => x !== n.xs[i])) r.d = word(r.d, true);
@@ -469,7 +508,7 @@ class Reader {
     else if (t.u === '시간' || t.u === '분') { const g = /^(\d+)(m|h)$/.exec(iv); if (g) n = (v * (t.u === '시간' ? 60 : 1)) / (+g[1] * (g[2] === 'h' ? 60 : 1)); }
     if (n == null || !Number.isInteger(n) || n < 1 || n > 5000) return null;
     if (/^(?:개월|년|주)$/.test(t.u)) this.note(this.intraday() ? `지금 차트는 ${this.ivName()}이라 "${v}${t.u}"${t.u === '주' ? '를' : '을'} ${this.span(n)}으로 셌습니다. 실제 ${v}${t.u}보다 훨씬 짧습니다. 일봉에서 쓰거나 "200봉"처럼 봉 개수로 적어 주세요.` : `"${v}${t.u}"${t.u === '주' ? '는' : '은'} ${n}봉으로 셌습니다.`);
-    if (t.u === '일' && iv !== '1d' && !/봉/.test(t.x0 || '')) { const w = /^하루/.test(t.x0 || '') ? '하루' : `${v}일`; this.note(`지금 차트는 ${this.ivName()}이라 "${w}"${josa(w)} 날짜가 아니라 ${this.span(n)}으로 셌습니다. 날짜로 세려면 위에서 일봉을 골라 주세요.`); }
+    if (t.u === '일' && iv !== '1d' && !/봉/.test(t.x0 || '')) { const w = t.said || (/^하루/.test(t.x0 || '') ? '하루' : `${v}일`); this.note(`지금 차트는 ${this.ivName()}이라 "${w}"${josa(w)} 날짜가 아니라 ${this.span(n)}으로 셌습니다. 날짜로 세려면 위에서 일봉을 골라 주세요.`); }
     return n;
   }
   ivName() { const g = /^(\d+)([mh])$/.exec(this.interval); return g ? `${g[1]}${g[2] === 'h' ? '시간' : '분'}봉` : { '1wk': '주봉', '1mo': '월봉' }[this.interval] || '일봉'; }
@@ -532,8 +571,10 @@ class Reader {
     for (let i = 0; i < toks.length; i++) {
       const t = toks[i], rest = toks.slice(i + 1).filter(MEAN), nx = rest[0];
       let cut = false;
-      const last = cur.filter(MEAN).pop(), bound = t.k === 'gap' && cur.filter(MEAN).every((c) => (c.k === 'num' && c.u === '%') || (c.k === 'dir' && BOUND.test(c.x0)) || (c.k === 'ago' || (c.k === 'px' && cur.some((x) => x.v === 'than') && /^(?:close|open)$/.test(c.f))));   // "3% 이상 갭 상승"
-      if (last && pred && !last.op && !bound && !(last.k === 'wd' && t.k === 'wd')) {
+      const last = cur.filter(MEAN).pop(), bound = t.k === 'gap' && cur.filter(MEAN).every((c) => (c.k === 'num' && c.u === '%') || (c.k === 'dir' && BOUND.test(c.x0)) || (c.k === 'ago' || (c.k === 'px' && cur.some((x) => x.v === 'than') && /^(?:close|open)$/.test(c.f))) || (c.k === 'dir' && c.d === t.d && /^[높낮]/.test(c.x0)));   // "3% 이상 갭 상승", "2% 이상 높게 갭상승"
+      // "볼린저 하단이나 60일선에 닿으면", "신고가나 20일 신저가": 나란히 적은 값들은 아직 한 조건이다
+      const Q = cur.filter(MEAN); while (Q.length && ((Q[Q.length - 1].k === 'num' && DAYU.test(Q[Q.length - 1].u)) || (t.k === 'bb' && Q[Q.length - 1].k === 'band'))) Q.pop(); const q0 = Q[Q.length - 1], tie = q0 && /^(?:ma|hi|lo|bb|line)$/.test(q0.k) && /^(?:ma|hi|lo|bb|band|line)$/.test(t.k) && /^(?:la|lo)$/.test(roleOf(cur, q0));
+      if (last && pred && !last.op && !bound && !tie && !(last.k === 'wd' && t.k === 'wd')) {
         const inVol = cur.some((c) => c.k === 'vol');
         if (t.today) cut = pred === 2 && !!nx && cur.some((c) => c.k === 'ago');   // "어제 하락 오늘 상승"
         else if (SUBJECT.test(t.k)) cut = pred === 2 ? !(inVol && (t.k === 'ago' || t.k === 'ma') && !ownPrice(toks, i)) && !(fam === 'arr' && t.k === 'ma') : !/^(?:px|ago)$/.test(t.k) && famOf(t) !== fam;
@@ -559,6 +600,8 @@ class Reader {
   // 부정·연속을 떼고 조건 하나를 읽는다
   one(E) {
     const use = (...a) => a.forEach((t) => { if (t) t.u0 = 1; });
+    // "20일선이 뚫리면 매도": 파는 쪽에서 선이 뚫린 것은 아래로 깨진 것이다. 사는 쪽이면 위로 넘은 것으로 둔다
+    if (this.side === 'sell') E.forEach((t, i) => { if (t.k === 'dir' && /^뚫[리린렸릴려]/.test(t.x0) && t.d > 0 && (E[i - 1] || {}).v === 'subj' && (E[i - 2] || {}).k === 'ma') { t.d = -1; this.note(`"${this.text.slice(E[i - 2].s, t.e)}…"은 아래로 내려간 것으로 봤습니다. 위로 넘은 것이면 "위로 돌파하면"이라고 적어 주세요.`); } });
     const neg = E.filter((t) => t.k === 'neg'), M = E.filter(MEAN);
     if (neg.length > 1) return null;
     // "10일 동안 5% 못 오르면 판다"는 산 날부터 세는 기한이다. 최근 10봉의 등락률로 바꾸면 산 바로 다음 봉에 팔린다
@@ -642,17 +685,19 @@ class Reader {
     if (has('gap')) {
       const g = has('gap'), q = M.find((t) => t.k === 'num' && t.u === '%' && !t.range), up = g.d > 0;
       const ag = has('ago'), gp = M.filter((t) => t.k === 'px'), qi = q ? M[M.indexOf(q) + 1] : null, few = qi && qi.k === 'dir' && BOUND.test(qi.x0) && qi.d < 0; if (few && !q) return null;
-      if (dirs.some((t) => t.d < 0) || (ag && ag.n !== 1 && E.some((t) => t.v === 'than')) || gp.some((t) => !/^(?:close|open)$/.test(t.f))) return null;
+      if (dirs.some((t) => t.d < 0 && !(g.d < 0 && /^낮/.test(t.x0))) || (ag && ag.n !== 1 && E.some((t) => t.v === 'than')) || gp.some((t) => !/^(?:close|open)$/.test(t.f))) return null;
       use(g, ag, ...gp); const on = (n) => (ag && !E.some((t) => t.v === 'than') ? onDay(n, ag.n) : n);   // "어제 2% 이상 갭상승했으면"은 어제의 갭이다
       if (!q) return on(up ? raw('open > ref(high, 1)', '갭 상승(시가가 앞 봉 고가 위)') : raw('open < ref(low, 1)', '갭 하락(시가가 앞 봉 저가 아래)'));
       use(q, ...dirs); const x = Math.abs(q.v);
-      const eq = dirs.length && dirs.every(INCL); return on(raw(`open ${up ? '>' : '<'}${eq ? '=' : ''} ${num6(1 + (g.d * x) / 100)} * ref(close, 1)`, `${x}% ${eq ? '이상' : '넘는'} 갭 ${up ? '상승' : '하락'}`));
+      const bd = dirs.filter((t) => !/^[높낮]/.test(t.x0)), eq = bd.length && bd.every(INCL); return on(raw(`open ${up ? '>' : '<'}${eq ? '=' : ''} ${num6(1 + (g.d * x) / 100)} * ref(close, 1)`, `${x}% ${eq ? '이상' : '넘는'} 갭 ${up ? '상승' : '하락'}`));
     }
     if (has('arr')) return this.arr(E, M, has('arr'), use);
     if (has('vol')) return this.volume(E, M, has('vol'), use);
     if (has('macd') || has('hist') || (has('sig') && this.subj && /^(?:macd|hist)$/.test(this.subj.t))) return this.macd(E, M, use);
     if (has('osc') || (has('kd') && this.subj && this.subj.t === 'osc')) return this.oscs(E, M, use);
     if (has('st')) return this.superT(M, use);
+    // "거래량이 평균 이상이고 전일보다 많으면": 많고 적은 것은 주가가 아니라 앞에서 말한 거래량이다
+    if (this.subj && this.subj.t === 'vol' && has('ago') && M.every((t) => t.k === 'ago' || t.k === 'inc' || (t.k === 'dir' && !t.x && !t.mv) || (t.k === 'num' && /^[%배]$/.test(t.u))) && M.some((t) => t.k === 'inc' || /^[많적]/.test(t.x0))) return this.volume(E, [{ ...this.subj.v }, ...M], this.subj.v, use);
     if (has('candle') && !M.some((t) => OPERAND.test(t.k))) {
       const c = has('candle'), up = c.d > 0; use(c);
       if (c.long) { this.note('"장대" 양봉·음봉은 몸통이 ATR(14)(최근 14봉의 평균 변동폭)보다 큰 봉으로 봤습니다.'); return up ? raw('(close - open) > atr(14)', '장대 양봉(몸통이 ATR보다 큼)') : raw('(open - close) > atr(14)', '장대 음봉(몸통이 ATR보다 큼)'); }
@@ -744,7 +789,9 @@ class Reader {
     const key = mul || q, after = key ? M[M.indexOf(key) + 1] : null, qual = after && after.k === 'dir' && !after.mv ? after : null;
     const words = [...dirs.filter((t) => t !== qual), ...inc, ...(sur ? [{ ...sur, d: 1 }] : [])];
     if (words.some((t) => t.d !== words[0].d)) return null;
-    const wd = words.length ? words[0].d : 0, done = (n) => { use(v, ma, avg, ago, per2, today, key, qual, ...dirs, ...inc, sur); this.subj = { t: 'vol', X, name, base, v }; return n; };
+    // more: 늘었다는 말이 따로 있는데 또 나온 '상승·하락'은 값의 움직임일 수 있다("거래량 급증 상승하면"). 쓴 것으로 치지 않아 못 알아들은 부분에 보인다
+    const wd = words.length ? words[0].d : 0, more = sur || inc.length ? dirs.filter((t) => t.mv) : [],
+      done = (n) => { use(v, ma, avg, ago, per2, today, key, qual, ...dirs.filter((t) => !more.includes(t)), ...inc, sur); this.subj = { t: 'vol', X, name, base, v }; return n; };
     const N = (b, d, B) => ({ ...cmpN(X, b, d > 0 ? '>' : '<', name, B), m: null });
     const defBase = () => { if (!ago && !avg && !ma) this.note(`${v.val ? '거래대금' : '거래량'}을 무엇과 견줄지 말하지 않아 최근 20봉 평균과 견줬습니다.`); };
     if (mul) {
@@ -786,7 +833,8 @@ class Reader {
     if (ago) { const n = this.past(E, M, f, name, ago, [M.find((t) => t.k === 'hist'), mk], use); if (n) this.subj = hist ? { t: 'hist', mArgs: A } : { t: 'macd', mArgs: A }; return n; }
     if (n0 && n0 !== zero && isMove(E, n0)) { this.byNote(name, n0); return null; }
     // "시그널이 MACD 위면", "MACD보다 시그널이 높으면": 시그널이 주어다. 나란히 적은 "시그널과 MACD 골든크로스"는 순서가 뜻을 바꾸지 않는다
-    const rs = sig ? roleOf(E, sig) : '', rm = mk ? roleOf(E, mk) : '', flip = !hist && (sig ? rs === 'subj' && (mk ? rm !== 'subj' && (M.indexOf(sig) < M.indexOf(mk) || /^(?:than|obj|to|at)$/.test(rm)) : !gold && !!(this.subj && this.subj.t === 'macd')) : !mk && !gold && !!(inh && inh.fl));
+    const rs = sig ? roleOf(E, sig) : '', rm = mk ? roleOf(E, mk) : '', hurt = dirs.some((t) => /^(?:깨[지진졌질져]|무너|붕괴|뚫[리린렸릴려]|돌파당)/.test(t.x0) || (/^(?:이탈|돌파)$/.test(t.x0) && /^[되됐돼된될당]/.test((E[E.indexOf(t) + 1] || {}).x0))),   // "시그널선이 깨지면"의 시그널선은 깨는 쪽이 아니라 깨지는 쪽이다
+      flip = !hist && !(hurt && !mk) && (sig ? rs === 'subj' && (mk ? rm !== 'subj' && (M.indexOf(sig) < M.indexOf(mk) || /^(?:than|obj|to|at)$/.test(rm)) : !gold && !!(this.subj && this.subj.t === 'macd')) : !mk && !gold && !!(inh && inh.fl));
     const keep = (b) => { this.subj = hist ? { t: 'hist', mArgs: A } : { t: 'macd', mArgs: A, zero: b === '0', fl: flip }; };
     const at0 = (d, x) => cmpN(f, '0', opOf(d, x), name, '0');
     if (hist) {
@@ -842,7 +890,7 @@ class Reader {
       if (mid.length) return null;
       const xs = os.map((o) => this.osc(E.filter((t) => t === o || t.k !== 'osc'), o, use)); if (xs.some((x) => !x || x.op === '?')) return null;
       const ms = xs.map(mirrorOf);
-      return grp(or ? 'or' : 'and', xs, xs.map((x) => x.d).join(or ? ' 또는 ' : ', '), ms.every(Boolean) ? (or ? ms.join(' and ') : `(${ms.join(' or ')})`) : null);
+      return grp(or ? 'or' : 'and', xs, xs.map((x) => x.d).join(or ? ' 또는 ' : ', '), or ? orBack(xs) : ms.every(Boolean) ? `(${ms.join(' or ')})` : null);
     }
     return this.osc(E, os[0] || null, use);
   }
@@ -915,7 +963,7 @@ class Reader {
   compare(E, M, use, inh = null) {
     const band = E.find((t) => t.k === 'band'), bp = band && band.args ? [band.args[0], band.args[1] || 2] : (!band && this.bb) || [20, 2];
     if (E.some((t) => t.k === 'bb') && !band && !this.bb) return null;      // 볼린저를 말한 뒤에는 "중심선 아래로"만 적어도 된다
-    if (M.some((t) => /^(?:osc|macd|vol|st|candle|cost|profit)$/.test(t.k))) return null;
+    if (M.some((t) => /^(?:osc|macd|vol|st|candle|cost|profit)$/.test(t.k) || (t.k === 'dir' && /^[많적]/.test(t.x0)))) return null;   // 값이 많고 적을 수는 없다
     const ops = [], mine = []; let pricey = M.some((t) => t.k === 'px') || (inh && inh.t === 'px');
     const role = (t) => roleOf(E, t);
     for (let i = 0; i < E.length; i++) {
@@ -985,7 +1033,7 @@ class Reader {
       const o = ops[0];
       // "20일선이 오르면"은 이동평균의 기울기, "20일선이 무너지면"은 종가가 이탈하는 것
       if (o.kind === 'ma' && !qt && (slope || (h && !gold && !crs && ((h.mvOnly && o.role !== 'obj' && dirs.every((t) => !t.sharp) && !/^(?:than|to|until)$/.test(o.role)) || (o.role === 'subj' && dirs.every((t) => t.hard || t.mv) && dirs.every((t) => !/로$|향$/.test(t.x0))))))) { use(slope); const d = slope ? slope.d : h.d; this.lhs = o; return fin(cmpN(o.f, `ref(${o.f}, 1)`, d > 0 ? '>' : '<', o.name, '앞 봉의 값')); }
-      if (o.kind === 'px' && (o.f === 'close' || o.role === 'subj')) return null;
+      if (o.kind === 'px' && (o.f === 'close' || o.role === 'subj' || (o.role === '' && (/^[도만]$/.test((E[E.indexOf(o.tok) + 1] || {}).x0) || dirs.some((t) => /^[높낮]/.test(t.x0)))))) return null;   // "저가도 높으면": 무엇보다 높은지 말하지 않았다
       if (o.role === 'than' && this.lhs && this.lhs.f !== o.f && !(o.imp && this.lhs.kind === 'px' && h && h.mvOnly)) L = this.lhs; else { L = CL; if (this.lhs && this.lhs.kind !== 'px' && o.kind === 'ma') this.note(`"${o.name}"은 종가와 견줬습니다.`); }
     } else if (si >= 0) {
       let j = si; while (linked(j)) j--;
@@ -1003,6 +1051,11 @@ class Reader {
     else return null;
     if (R.some((o) => o.role === 'subj' && o.kind !== 'lvl' && !Ls && ops.length > 1 && L !== CL) || !R.length) return null;
     if ((Ls && Ls.length > 1 ? Ls : R).slice(0, -1).some((o) => o.role === 'lo')) join = 'or';
+    // "볼린저 하단이나 60일선에 닿으면", "20일 고점이나 60일 고점 대비 10% 하락하면": 값마다 따로 읽어 잇는다
+    if (R.length > 1 && !(Ls && Ls.length > 1) && (qt || touch || near || bounce) && !within && !between && !gold && !crs) {
+      const z = R[R.length - 1], xs = R.map((r) => { const X = E.flatMap((t) => (t === z.own[0] ? r.own : R.some((o) => o.own.includes(t)) ? [] : [t])); return this.compare(X, X.filter(MEAN), use, inh); }); if (xs.some((x) => !x)) return null;
+      const ms = xs.map(mirrorOf); return grp(join, xs, xs.map((x) => x.d).join(join === 'or' ? ' 또는 ' : ', '), join === 'or' ? orBack(xs) : ms.every(Boolean) ? `(${ms.join(' or ')})` : null);
+    }
     if (gold || crs) {
       if (R.length !== 1 || !L || qt || (L.f === 'close' && !ops.some((o) => o.f === 'close'))) { this.note('골든크로스·데드크로스는 두 이동평균의 기간을 함께 적어 주세요. 예: 5일선과 20일선 골든크로스'); return null; }
       const d = gold ? gold.d : h ? h.d : 1; if (h && h.d !== d) return null; if (!gold && !h) this.note('"교차"의 방향을 말하지 않아 위로 올라서는 교차로 봤습니다.');
@@ -1025,6 +1078,8 @@ class Reader {
       if (bounce) { use(...M.filter((t) => t.k === 'bounce'), touch); this.note(`"반등·지지"는 저가가 ${r.name}까지 내려왔다가 종가가 그 위에서 끝난 봉으로 봤습니다.`); return fin(grp('and', [cmpN('low', r.f, '<=', '', ''), cmpN('close', r.f, '>', '', '')], `${r.name}에서 반등(저가는 그 아래, 종가는 그 위)`, `close < ${r.f}`), L, r); }
       if (/^(?:hi|lo)$/.test(r.kind)) { if (L.f !== 'close') return null; const up = r.kind === 'hi'; use(touch); return fin(cmpN(up ? 'high' : 'low', r.f, up ? '>=' : '<=', '', '', { d: `${up ? '고가' : '저가'}가 앞선 ${r.n}봉의 가장 ${up ? '높은' : '낮은'} 값에 닿음`, m: null }), L, r); }
       use(touch); if (L.f !== 'close') return fin(cmpN(L.f, r.f, L.f === 'low' ? '<=' : '>=', '', '', { d: `${L.name}가 ${r.name}에 닿음`, m: null }), L, r);
+      // 볼린저 하단은 저가가 거기까지 내려온 것이다(봉 전체가 하단 아래에 있는 날도 넣는다). 상단은 고가가 거기까지 오른 것이다
+      if (/^bb[ul]$/.test(r.kind)) { const up = r.kind === 'bbu'; return fin(cmpN(up ? 'high' : 'low', r.f, up ? '>=' : '<=', '', '', { d: `${up ? '고가' : '저가'}가 ${r.name}에 닿음`, m: null }), L, r); }
       this.note(`"터치"는 그 봉의 저가와 고가 사이에 ${r.name}${/[가-힣]$/.test(r.name) ? ((r.name.charCodeAt(r.name.length - 1) - 0xac00) % 28 ? '이' : '가') : ' 값이'} 들어온 것으로 봤습니다.`);
       return fin(grp('and', [cmpN('low', r.f, '<=', '', ''), cmpN('high', r.f, '>=', '', '')], `${r.name}에 닿음(저가와 고가 사이)`, null), L, r);
     }
@@ -1084,7 +1139,7 @@ class Reader {
     const pairs = Ls && Ls.length > 1 ? Ls.map((l) => [l, R[0]]) : R.map((r) => [L, r]);
     const xs = pairs.map(([l, r]) => cmp1(l, r)); if (xs.some((x) => !x)) return null;
     if (xs.length === 1) return fin(xs[0], pairs[0][0], pairs[0][1]);
-    const ms = xs.map(mirrorOf), dsc = `${pairs.map(([l, r]) => (Ls && Ls.length > 1 ? l.name : r.name)).join(join === 'or' ? ' 또는 ' : ', ')}`, mir = ms.every(Boolean) ? (join === 'or' ? ms.join(' and ') : `(${ms.join(' or ')})`) : null;
+    const ms = xs.map(mirrorOf), dsc = `${pairs.map(([l, r]) => (Ls && Ls.length > 1 ? l.name : r.name)).join(join === 'or' ? ' 또는 ' : ', ')}`, mir = join === 'or' ? orBack(xs) : ms.every(Boolean) ? `(${ms.join(' or ')})` : null;
     const text = Ls && Ls.length > 1 ? `${dsc}: ${join === 'or' ? '하나라도' : '모두'} ${R[0].name} ${upOp(xs[0].op) ? '위' : '아래'}` : `${L.name}: ${dsc} ${h && h.d > 0 ? '위' : '아래'}${h && h.x ? (h.d > 0 ? '로 올라서는 봉' : '로 내려가는 봉') : ''}`;
     if (join === 'and' && xs.every((x) => /^cross/.test(x.op))) {
       // 같은 봉에 두 선을 한꺼번에 넘는 일은 드물다. 모두 넘어가 있고 그 봉에 적어도 하나를 넘은 것으로 본다
@@ -1101,7 +1156,7 @@ class Reader {
     if (M.some((t) => t.k === 'opp')) { if (!this.last || M.length > 1) return null; use(...M); return raw(this.last.f, this.last.d || '앞 조건의 반대', null); }
     if (M.some((t) => t.k === 'num' && t.u === '원')) return this.compare(E, M, use, S);
     const bad = (t) => t.k === 'num' && !/^(?:|선|%)$/.test(t.u);
-    if (S && S.t === 'vol') { if (!M.some((t) => t.k === 'num' && t.u === '배')) return null; const v = { ...S.v }; return this.volume(E, [v, ...M, ...(S.base.f.startsWith('ref') ? [{ k: 'ago', n: 1 }] : [{ k: 'avg' }, { k: 'num', v: +(/(\d+)\)$/.exec(S.base.f) || [0, 20])[1], u: '일', x0: '봉' }])], v, use); }
+    if (S && S.t === 'vol' && !(gold && M.length === 1)) { if (!M.some((t) => t.k === 'num' && t.u === '배')) return null; const v = { ...S.v }; return this.volume(E, [v, ...M, ...(S.base.f.startsWith('ref') ? [{ k: 'ago', n: 1 }] : [{ k: 'avg' }, { k: 'num', v: +(/(\d+)\)$/.exec(S.base.f) || [0, 20])[1], u: '일', x0: '봉' }])], v, use); }
     if (M.some(bad)) return null;
     if (gold && !(S && (/^(?:macd)$/.test(S.t) || (S.t === 'osc' && S.dd) || (S.t === 'pair' && S.ma)))) {
       if (M.length > 1) return null; use(gold);
@@ -1138,14 +1193,15 @@ const isPred = (t) => DONE.test(t.k);
 const MVONLY = (t) => t.k === 'dir' && t.mv && !t.hard;
 // [{ join, toks }] 의 배열들(또는 단위)
 function split(toks) {
-  const ors = [[]]; let cur = [], join = '';
-  const push = () => { if (cur.some(MEAN) || cur.some((t) => t.k === 'after')) ors[ors.length - 1].push({ join, toks: cur }); cur = []; };
+  const ors = [[]]; let cur = [], join = '', day = 0;
+  const push = () => { if (cur.some(MEAN) || cur.some((t) => t.k === 'after')) ors[ors.length - 1].push({ join, toks: cur, day }); cur = []; };
   for (let i = 0; i < toks.length; i++) {
     const t = toks[i], L = cur.filter(MEAN), lastM = L[L.length - 1], done = L.some(isPred);
     const tail = []; for (let j = i + 1; j < toks.length && !(toks[j].k === 'conn' && !(tail.length === 0)); j++) tail.push(toks[j]);
     const T = tail.filter(MEAN), more = toks.slice(i + 1).some((x) => MEAN(x) || x.k === 'after');
     let j = t.k === 'conn' ? t.j : t.v === 'from' && done ? 'from' : t.k === 'after' && done && !(lastM.k === 'num') && more ? 'then' : '';
     if (t.k === 'p' && t.x0 === '/' && done) j = 'and';
+    if (j === 'when' && /때|경우/.test(t.x0) && T.length && T.every(MVONLY) && lastM.k === 'dir' && !lastM.x && !lastM.mv) j = 'and';   // "20일선 위일 때 하락하면"은 20일선을 넘어 내려가는 것이 아니라 그 봉이 내린 것이다
     if (!j || (!cur.some(MEAN) && !cur.some((x) => x.k === 'after'))) { if (t.k !== 'conn') cur.push(t); continue; }
     if (!more) { cur.push({ ...t, k: 'fill' }); continue; }
     // "20일선, 60일선 위", "RSI 또는 스토캐스틱이 과매도": 아직 서술이 없으면 같은 종류끼리의 목록이다
@@ -1156,7 +1212,7 @@ function split(toks) {
     if (j === 'and' && lastM && T.length && (T.every((x) => x.k === 'neg') || (/^(?:touch|bounce)$/.test(lastM.k) && T.every((x) => x.k === 'bounce')))) { cur.push({ ...t, k: 'fill' }); continue; }
     if (j === 'from' && T.length && T.every((x) => /^(?:esc|bounce|back|touch|neg|end)$/.test(x.k))) { cur.push(t); continue; }                         // "과매도에서 벗어나면"
     if (j === 'from' && lastM && lastM.k === 'ob') { if (!T.length || T.every((x) => x.k === 'dir')) { cur.push(t); continue; } }
-    push(); join = j; if (j === 'or') { ors.push([]); join = ''; }
+    push(); join = j; day = t.day || (t.j === 'when' && /때|경우/.test(t.x0)) ? 1 : 0; if (j === 'or') { ors.push([]); join = ''; }
   }
   push();
   return ors.filter((o) => o.length);
@@ -1199,6 +1255,13 @@ function fold(toks, R) {
 const REFK = (t) => /^(?:ago|ma|hi|lo|bb|band|line|cost)$/.test(t.k) || (t.k === 'num' && DAYU.test(t.u)) || (t.k === 'px' && t.f !== 'close');
 function carry(ors) {
   let ref = null, whole = null; const copy = (ts) => ts.map((t) => ({ ...t, carried: 1 }));
+  // "전일보다 고가가 높고 저가도 높으면": 저가도 전일보다 높은 것이다
+  let pv = null; for (const cl of ors) for (const c of cl) {
+    const M = c.toks.filter(MEAN), ai = c.toks.findIndex((t, i) => t.k === 'ago' && t.n && c.toks[i + 1] && c.toks[i + 1].v === 'than');
+    if (ai >= 0) pv = M.some((t) => t.k === 'px') ? c.toks.slice(ai, ai + 2) : null;
+    else if (pv && M.length > 1 && M[0].k === 'px' && M.slice(1).every((t) => t.k === 'dir' && !t.op && !t.x) && !c.toks.some((t) => /^(?:than|obj|from|of)$/.test(t.v))) c.toks = [...copy(pv), ...c.toks];
+    else if (M.length) pv = null;
+  }
   ors.forEach((cl, oi) => cl.forEach((c) => {
     const M = c.toks.filter(MEAN), q = M.filter((t) => t.k === 'num' && t.u === '%'), join = c.join || (oi ? 'or' : ''); if (!M.length) return;
     // "20일선보다 5% 이상 높거나 낮으면", "5% 오르거나 내리면": 뒤의 말도 같은 5%다
@@ -1235,13 +1298,15 @@ function readSegment(toks, R, special) {
       }
       // "20일선 위에 있고 하락하면": 뒤의 "하락"은 20일선을 넘어 내려가는 것이 아니라 그 봉의 움직임이다. 앞에서 말한 것이 지표면 그 지표의 움직임으로 본다
       const beside = /^(?:and|comma)$/.test(c.join) && prev && !prev.old && !/^cross/.test(prev.op || '') && M.length && M.every(MVONLY) && heading(M) && !c.toks.some((t) => t.today) ? heading(M) : null;
-      const own = beside && prev.t === 'cmp' && /^(?:[es]ma\(close|rsi|stoch|cci|adx|mfi|willr|macd)/.test(prev.a) ? prev : null, pw = beside ? M.map((t) => t.x0).join(' ') : '';
+      const own0 = beside && prev.t === 'cmp' && /^(?:[es]ma\(close|rsi|stoch|cci|adx|mfi|willr|macd)/.test(prev.a) ? prev : null, own = c.day && !M.some((t) => /^꺾/.test(t.x0)) ? null : own0, pw = beside ? M.map((t) => t.x0).join(' ') : '';
       let nodes;
       if (own) { const A = own.AB ? own.AB[0] : own.d.split(':')[0]; nodes = [{ ...cmpN(own.a, `ref(${own.a}, 1)`, beside.d > 0 ? '>' : '<', A, '앞 봉의 값', { m: null }), at: M[0].s, src: c.toks }]; R.note(`"${pw}"은 ${A}의 값이 앞 봉보다 ${beside.d > 0 ? '오른' : '내린'} 것으로 봤습니다. 주가의 움직임이면 "주가가 전일보다 ${beside.d > 0 ? '오르면' : '내리면'}"이라고 적어 주세요.`); }
       else nodes = R.conds(beside ? [{ k: 'fill', today: 1, x0: '', s: M[0].s, e: M[0].s, carried: 1 }, ...c.toks] : c.toks);
+      if (own0 && !own && nodes.length) { const A = own0.AB ? own0.AB[0] : own0.d.split(':')[0]; R.note(`"${pw}"은 그 봉의 주가가 앞 봉보다 ${beside.d > 0 ? '오른' : '내린'} 것으로 봤습니다. ${A}의 움직임이면 "${A} 값이 앞 봉보다 ${beside.d > 0 ? '높으면' : '낮으면'}"이라고 적어 주세요.`); }   // "RSI가 30 아래인 날 상승하면"
       // "어제 하락했고 거래량이 줄었으면": 둘 다 지난 일로 말했으면 뒤의 것도 같은 날이다
-      const PAST = /[았었였했갔왔났졌렸웠겼혔섰](?:으?면|다면|고|으며|는데|지만)?$/, said = (x) => { const a = x.toks.filter((t) => t.k !== 'pun'); return a.length ? R.text.slice(a[0].s, a[a.length - 1].e).trim() : ''; };
-      if (/^(?:and|comma)$/.test(c.join) && prev && prev.old && nodes.length && nodes.every((n) => !n.old && n.op !== '?') && i && PAST.test(said(cl[i - 1])) && PAST.test(said(c)) && !c.toks.some((t) => t.today || t.k === 'ago')) {
+      const PAST = { test: (x) => { const c = (/([가-힣])(?:으?면|다면|고|으며|는데|지만)?$/.exec(x) || [])[1]; return !!c && (c.charCodeAt(0) - 0xac00) % 28 === 20 && !/[있겠]/.test(c); } }, said = (x) => { const a = x.toks.filter((t) => t.k !== 'pun'); return a.length ? R.text.slice(a[0].s, a[a.length - 1].e).trim() : ''; };
+      if (/^(?:and|comma)$/.test(c.join) && prev && prev.old && nodes.length && nodes.every((n) => !n.old && n.op !== '?') && i && PAST.test(said(cl[i - 1])) && PAST.test(said(c)) && !c.toks.some((t) => t.today || t.k === 'ago')
+        && !nodes.some((n) => n.t === 'cmp' && prev.t === 'cmp' && REF(prev.old, n.a) === prev.a && REF(prev.old, n.b) === prev.b && upOp(n.op) !== upOp(prev.op))) {   // "어제 RSI가 30 아래였고 30을 돌파했으면": 같은 날 둘 다일 수는 없다
         nodes = nodes.map((n) => ({ ...onDay(n, prev.old), at: n.at, src: n.src })); R.note(`"${said(c)}…"도 앞에서 말한 ${prev.old === 1 ? '앞 봉' : `${prev.old}봉 전`}의 일로 봤습니다. 지금 봉이면 "오늘 ${said(c)}…"처럼 적어 주세요.`);
       }
       const was = from; from = list.length;

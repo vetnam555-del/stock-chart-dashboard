@@ -95,6 +95,7 @@ export const UNIT_NAME = { GBp: '펜스(100분의 1 파운드)', GBX: '펜스(10
 //  currency: 값의 단위(priceUnit. 지수 pt, 환율 KRW/USD). money: 돈으로 셈할 때의 통화(자금·손익 칸에 쓴다). tz: 거래소의 시간대 이름.
 //  live: 한국 종목의 일·주·월봉 마지막 값이 장중에 네이버에서 온 지금 값이면 { source, time, delayedTime }, 아니면 null(liveNote 로 글을 얻는다). 분봉은 늘 늦은 값이다.
 //  openVolumeMissing: 분봉에서 장 첫 봉의 거래량이 0 으로 온 날 { days, of }. 15·30분봉에는 처음 5분치만 빠진 첫 봉의 시각 short(세계시)와, 그것을 확인하지 못했는지 shortUnknown 도 온다. 장 시간이나 거래량이 없는 종목은 null(openVolumeNote 로 글을 얻는다).
+//  dayCheck: 분봉을 일봉과 견준 것 { of, openOff, volumeOff }. 시가가 다른 날과 거래량 합이 1.2배를 넘는 날의 첫 봉 시각(세계시). 견주지 못했으면 null(openPriceNote, tailNote 로 글을 얻는다).
 //  rounded: 값이 아주 작은 가상자산이라 출처가 종가를 반올림해 보냈으면 true. 등락률과 지표를 믿을 수 없으니 ROUNDED_TEXT 를 적는다.
 export async function getBars(symbol, interval = '1d', range = '1y', opts = {}) {
   const j = await apiGet('chart', { symbol, interval, range }, { ttl: isIntraday(interval) ? 20000 : 60000, ...opts });
@@ -137,29 +138,48 @@ export const cryptoVolumeNote = (b) => (b && b.symbol && marketOf(b.symbol) === 
 export function openVolumeNote(b) {
   if (!b || !b.openVolumeMissing || !b.t || !b.t.length || !b.v || !isIntraday(b.interval || '')) return null;
   const off = b.gmtoffset || 0, day = (t) => Math.floor((t + off) / DAY), tod = (t) => (((t + off) % DAY) + DAY) % DAY, reg = ((b.meta || {}).currentTradingPeriod || {}).regular;
-  const step = { '1m': 60, '2m': 120, '5m': 300, '15m': 900, '30m': 1800, '90m': 5400 }[b.interval] || 3600, part = new Set(b.openVolumeMissing.short || []), raw = b.tRaw && b.tRaw.length === b.t.length ? b.tRaw : b.t; let days = 0, of = 0, short = 0, lost = 0;
-  const opens = reg && Number.isFinite(reg.start) ? tod(reg.start) : NaN;   // 장을 여는 때. 5분봉까지는 장 첫 봉이 아예 없는 날도 센다(일본 종목에 흔하다)
+  const step = { '1m': 60, '2m': 120, '5m': 300, '15m': 900, '30m': 1800, '90m': 5400 }[b.interval] || 3600, part = new Set(b.openVolumeMissing.short || []), raw = b.tRaw && b.tRaw.length === b.t.length ? b.tRaw : b.t; let days = 0, of = 0, short = 0;
   for (let i = 0; i < b.t.length; i++) {
     if (i ? day(b.t[i]) === day(b.t[i - 1]) : reg && Number.isFinite(reg.start) && tod(b.t[0]) >= tod(reg.start) + step) continue;
-    of++; if (step <= 300 && tod(b.t[i]) >= opens + step && tod(b.t[i]) < opens + 900) lost++;
+    of++;
     if (part.has(raw[i])) short++; else if (!b.v[i] && !(b.o[i] === b.h[i] && b.h[i] === b.l[i] && b.l[i] === b.c[i])) days++;
   }
-  const says = [days && `${days}일은 장 첫 봉의 거래량이 출처에 비어 있어 0으로 들어 있습니다.`, short && `${short}일은 장 첫 봉의 거래량에 처음 5분치가 빠져 있어 실제보다 적습니다.`, lost && `${lost}일은 장을 연 직후의 봉이 없습니다(출처가 빠뜨렸거나 거래가 없던 날). 시가와 첫머리 값이 일봉과 다를 수 있습니다.`].filter(Boolean);
+  const says = [days && `${days}일은 장 첫 봉의 거래량이 출처에 비어 있어 0으로 들어 있습니다.`, short && `${short}일은 장 첫 봉의 거래량에 처음 5분치가 빠져 있어 실제보다 적습니다.`].filter(Boolean);
   if (says.length) return `받은 ${of}일 가운데 ${says.join(' 또 ')} VWAP·매물대·OBV 같은 거래량 지표는 그만큼 어긋날 수 있습니다.`;
   return b.openVolumeMissing.shortUnknown ? '장 첫 봉의 거래량에 처음 5분치가 빠졌는지 이번에는 확인하지 못했습니다. 잠시 뒤 다시 받으면 확인합니다.' : null;
+}
+
+// 장을 연 직후의 체결이 분봉에 빠져 그날 첫 봉의 시가가 일봉과 다른 날이 많으면 적는 글, 없으면 null. 시가·고가·저가가 다른 것이라 거래량 지표를 켜지 않아도 알린다.
+//  서버가 일봉과 견준 것(dayCheck)이 있으면 그것을 쓴다. 나라를 가리지 않고 조금씩 다른 날은 있으므로 넷에 하루가 넘을 때만 적는다(2026-12-11 에 재 봄: 도요타 21일 가운데 14일, 애플 22일 가운데 6일, SAP 0일).
+//  견주지 못했으면 1·2·5분봉에서 장 첫 봉이 아예 없는 날을 센다.
+export function openPriceNote(b) {
+  if (!b || !b.t || !b.t.length || !isIntraday(b.interval || '')) return null;
+  const off = b.gmtoffset || 0, day = (t) => Math.floor((t + off) / DAY), tod = (t) => (((t + off) % DAY) + DAY) % DAY, raw = b.tRaw && b.tRaw.length === b.t.length ? b.tRaw : b.t;
+  const firsts = []; for (let i = 0; i < b.t.length; i++) if (!i || day(b.t[i]) !== day(b.t[i - 1])) firsts.push(i);
+  const of = firsts.length, c = b.dayCheck, reg = ((b.meta || {}).currentTradingPeriod || {}).regular, who = (n) => (of === 1 ? '이날은' : `받은 ${of}일 가운데 ${n}일은`);
+  if (c && c.of) {
+    const bad = new Set(c.openOff || []), n = firsts.filter((i) => bad.has(raw[i])).length;
+    return n > of / 4 ? `${who(n)} 첫 봉의 시가가 일봉 시가와 0.1% 넘게 다릅니다. 장을 연 직후의 체결이 출처의 분봉에 빠진 것이어서, 그날의 고가·저가·거래량과 첫머리 값도 일봉과 다를 수 있습니다.` : null;
+  }
+  const step = { '1m': 60, '2m': 120, '5m': 300 }[b.interval]; if (!b.openVolumeMissing || !step || !reg || !Number.isFinite(reg.start)) return null;
+  const opens = tod(reg.start), n = firsts.filter((i) => tod(b.t[i]) >= opens + step && tod(b.t[i]) < opens + 900).length;
+  return n ? `${who(n)} 장을 연 직후의 봉이 없습니다(출처가 빠뜨렸거나 거래가 없던 날). 시가와 첫머리 값이 일봉과 다를 수 있습니다.` : null;
 }
 
 // 분봉의 장 끝이 어떻게 채워졌는지, 무엇이 빠졌는지 알려 주는 글. 알릴 것이 없으면 null.
 //  한국(주식·코스피·코스닥): 시세 제공처의 분봉이 날마다 15:00 앞에서 끝나 서버가 채운다(server.py 의 kr_fill_tail).
 //  일본·대만·중국·독일·네덜란드·영국: 마지막 봉과 그날 종가가 다르다(2026-12-03~08 의 도요타·TSMC·귀주모태·SAP·ASML·셸에서 최대 0.7%).
 const AUCTION_OUT = /\.(T|TW|TWO|SS|SZ|DE|AS|L)$/;
-//  서버가 거래량을 고친 봉이 있으면(volumeFixed: 봉 하나에 하루 누적 거래량이 들어온 것) 그 말도 잇는다.
+//  서버가 거래량을 고친 봉이 있으면(volumeFixed: 봉 하나에 하루 누적 거래량이 들어온 것) 그 말도 잇고, 고친 뒤에도 하루 합이 일봉보다 훨씬 큰 날(dayCheck.volumeOff)이 있으면 믿기 어렵다고 적는다.
 export function tailNote(b) {
   if (!b || !isIntraday(b.interval) || !b.t || !b.t.length) return null;
-  const a = sessionNote(b), n = (b.volumeFixed || []).length; if (!n) return a;
-  const v = { text: `거래량 오류 ${n}봉을 고침`, title: '시세 제공처가 봉 하나에 그날 그때까지의 거래량을 통째로 넣어 보낸 것이 있어, 다시 받은 값이나 앞뒤 봉의 중앙값으로 바꿨습니다.' };
-  return a ? { text: `${a.text} · ${v.text}`, title: `${a.title} ${v.title}` } : v;
+  const n = (b.volumeFixed || []).length, odd = volumeOffDays(b);
+  const all = [sessionNote(b), n && { text: `거래량 오류 ${n}봉을 고침`, title: '시세 제공처가 봉 하나에 그날 그때까지의 거래량을 통째로 넣어 보낸 것이 있어, 다시 받은 값이나 앞뒤 봉의 중앙값으로 바꿨습니다.' },
+    odd && { text: `${odd}일은 거래량을 믿기 어려움`, title: '하루치 분봉 거래량을 더한 값이 그날 일봉 거래량의 1.2배를 넘습니다. 시세 제공처가 누적 거래량을 섞어 보낸 것으로 보이지만 어느 봉인지 가려내지 못했습니다. 그날의 거래량 지표와 거래량 조건은 참고만 하세요.' }].filter(Boolean);
+  return all.length ? { text: all.map((x) => x.text).join(' · '), title: all.map((x) => x.title).join(' ') } : null;
 }
+// 분봉 거래량의 하루 합이 일봉과 크게 다른 날 수(받은 봉 안의 날만)
+export const volumeOffDays = (b) => { const s = new Set((b && b.dayCheck && b.dayCheck.volumeOff) || []); return s.size ? (b.tRaw || b.t).filter((t) => s.has(t)).length : 0; };
 function sessionNote(b) {
   const k = b.krTail;
   if (k && (k.full || k.closeOnly || k.none)) {

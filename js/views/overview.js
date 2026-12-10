@@ -6,6 +6,7 @@ import { getSpark, getBars, getOrderbook, marketOf, mapLimit, benchmarkNotes, ma
 import { loadCore, loadValuation, more, symbolTitle, shareBasisText, hold, refetch, freshLine, keepOpen, stopText, jumpText } from './common.js';
 import { loadAnalysis, loadEvidence, fillEvidence, lensTag, evidenceRow, barNote, debateNotes, riskNames } from './evidence.js';
 import { sma } from '../lib/indicators.js';
+import { foldSnap } from '../lib/paper.js';
 import { runStrategy, adjustBars } from '../lib/backtest.js';
 import { strategyById } from '../lib/strategies.js';
 import { simpleReturns, monteCarlo, alignByDate, dividendCloses } from '../lib/stats.js';
@@ -60,7 +61,7 @@ export default {
     // 가격 차트
     const drawChart = async () => {
       try {
-        const b = await ctx.bars(); if (!alive) return; const again = !!chart;
+        const b = foldSnap(await ctx.bars()); if (!alive) return; const again = !!chart;
         if (!again) { const box = h('div', { class: 'mini-chart' }); mount(el.chart, box); chart = new FinChart(box); }
         chart.setConfig({ overlays: [{ type: 'line', data: sma(b.c, 20), color: '--s2', label: 'SMA 20', width: 1.5 }, { type: 'line', data: sma(b.c, 60), color: '--s3', label: 'SMA 60', width: 1.5 }], currency: b.currency, label: `${S.name}` }); chart.setData(b, { keepView: again }); if (!again) chart.fit(120);
       } catch (e) { if (!alive) return; if (chart) { chart.destroy(); chart = null; } mount(el.chart, errorBox(e, drawChart)); }
