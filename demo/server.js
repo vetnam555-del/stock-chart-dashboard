@@ -140,7 +140,8 @@ export function exampleChart(sym, interval, range) {
 const net = new Map();
 async function get(url, ttl, what) {
   const hit = net.get(url); if (hit && Date.now() - hit.at < ttl) return hit.p;
-  const p = (async () => { let r; try { r = await realFetch(url, { credentials: 'omit', referrerPolicy: 'no-referrer' }); } catch (e) { throw new Fail(`${what}에 닿지 못했습니다. 인터넷 연결이나 광고 차단 프로그램을 확인해 주세요`, 502); } if (r.status === 429 || r.status === 418) throw new Fail(`${what}이 잠시 요청을 막았습니다. 조금 뒤에 다시 받아 주세요`, 503); if (!r.ok) throw new Fail(r.status === 400 || r.status === 404 ? `${what}에 없는 종목이거나 받을 수 없는 기간입니다` : `${what}이 답하지 않았습니다(${r.status})`, r.status === 400 || r.status === 404 ? 404 : 502); return r.json(); })();
+  const p = (async () => { let r, err; for (const wait of [0, 700, 1800, 4000]) { if (wait) await new Promise((go) => setTimeout(go, wait * (0.8 + 0.4 * Math.random()))); err = null; try { r = await realFetch(url, { credentials: 'omit', referrerPolicy: 'no-referrer' }); } catch (e) { err = e; } if (!err && r.status !== 429) break; }   // 너무 잦다고 거절하면 잠깐 쉬었다가 다시 묻는다
+    if (err) { throw new Fail(`${what}에 닿지 못했습니다. 인터넷 연결이나 광고 차단 프로그램을 확인해 주세요`, 502); } if (r.status === 429 || r.status === 418) throw new Fail(`${what}이 잠시 요청을 막았습니다. 조금 뒤에 다시 받아 주세요`, 503); if (!r.ok) throw new Fail(r.status === 400 || r.status === 404 ? `${what}에 없는 종목이거나 받을 수 없는 기간입니다` : `${what}이 답하지 않았습니다(${r.status})`, r.status === 400 || r.status === 404 ? 404 : 502); return r.json(); })();
   net.set(url, { at: Date.now(), p }); p.catch(() => net.delete(url)); if (net.size > 300) net.delete(net.keys().next().value); return p;
 }
 const PAIR = /^([A-Z0-9]{2,12})-(USD|USDT|USDC|KRW|EUR|BTC|ETH)$/, BN = { '1m': '1m', '5m': '5m', '15m': '15m', '30m': '30m', '60m': '1h', '1h': '1h', '1d': '1d', '1wk': '1w', '1mo': '1M' }, SEC = { '1m': 60, '5m': 300, '15m': 900, '30m': 1800, '60m': 3600, '1h': 3600, '1d': DAY, '1wk': 7 * DAY, '1mo': 30 * DAY };
