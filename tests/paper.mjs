@@ -432,6 +432,9 @@ const loops = async () => {
   M.remove(M.getAlerts()[0].id); eq('자리가 없어도 지울 수 있음', [M.getAlerts().length, list('alerts').length], [1, 1]);
   full = false; await go(10); check('자리가 나면 들고 있던 기록까지 저장', !M.notSaved() && !L.notSaved() && list('alerts')[0].fires === 1 && list('paper')[0].events.length === 1 && list('paper')[0].id === kept.id && !('known' in list('paper')[0].events[0]), list('paper'));
   // 일봉: 모의 운용은 5년, 알림은 2년치면 되지만 같은 종목이면 긴 쪽으로 한 번만 받는다
+  // 일봉 공유를 검산할 때에는 요청대로 실제로 일봉 모양·간격의 자료를 준다. 5분봉 응답은 다른 자료라 재사용하지 않는다.
+  const dayTimes = Array.from({ length: 10 }, (_, i) => t0 - (9 - i) * D);
+  answer = () => ({ ...serve(10), interval: '1d', ...mk(dayTimes.map((t, i) => bar(t, 100 + i, 100 + i))), meta: { ...serve(10).meta, regularMarketTime: t0 } });
   mem.set('sd:paper', JSON.stringify([{ ...list('paper')[0], interval: '1d' }])); mem.set('sd:alerts', JSON.stringify([{ ...list('alerts')[0], interval: '1d' }])); clock += 600; asked = []; await L.tick(); await M.tick();
   eq('기간이 달라도 같은 종목·봉이면 한 번', asked.map((u) => /range=(\w+)/.exec(u)[1]), ['5y']);
   eq('긴 쪽 고르기', [A.longerRange('2y', '5y'), A.longerRange('60d', '1mo'), A.longerRange('5d', null)], ['5y', '60d', '5d']);
