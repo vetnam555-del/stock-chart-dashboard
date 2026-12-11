@@ -25,12 +25,23 @@ export async function apiGet(path, params = {}, { ttl = 30000, force = false } =
       const er = (j && j.error) || {}, d = er.detail, raw = typeof d === 'string' ? d : d && typeof d.yahoo === 'string' ? d.yahoo : d && d.yahoo && typeof d.yahoo.description === 'string' ? d.yahoo.description : '', more = raw ? whyText(raw) : '';
       const err = new Error(`${er.message || `요청 실패(${r.status})`}${more ? ` — ${more}` : ''}`); err.status = r.status; err.detail = raw; throw err;
     }
+    if (path === 'chart') checkChartResponse(j, params);   // 헤더뿐 아니라 차트·백테스트·근거 집계도 잘못 온 자료를 쓰지 않는다.
     rec.short = isPartial(j);
     return j;
   });
   mem.delete(url); mem.set(url, rec); rec.p.catch(() => { if (mem.get(url) === rec) mem.delete(url); });
   if (mem.size > MEM_MAX) for (const k of [...mem.keys()].slice(0, 100)) mem.delete(k);
   return rec.p;
+}
+function checkChartResponse(b, req) {
+  const sym = normalizeSymbol(req.symbol), iv = s => s === '1h' ? '60m' : s;
+  if (!sym || normalizeSymbol(b.symbol) !== sym || (b.meta?.symbol && normalizeSymbol(b.meta.symbol) !== sym)) throw new Error('요청한 종목과 다른 시세가 돌아와 분석을 멈췄습니다');
+  if (b.interval && req.interval && iv(b.interval) !== iv(req.interval)) throw new Error('요청과 다른 봉 간격이 돌아와 분석을 멈췄습니다');
+  if (!Array.isArray(b.t) || !['o', 'h', 'l', 'c', 'v'].every(k => Array.isArray(b[k]) && b[k].length === b.t.length) || (b.adj != null && (!Array.isArray(b.adj) || b.adj.length !== b.t.length))) throw new Error('봉마다 가격·거래량 자료 수가 맞지 않아 분석을 멈췄습니다');
+  for (let i = 0; i < b.t.length; i++) {
+    if (!Number.isFinite(b.t[i]) || (i > 0 && b.t[i] <= b.t[i - 1])) throw new Error('봉 시각이 중복되거나 순서가 어긋나 분석을 멈췄습니다');
+    if (![b.o[i], b.h[i], b.l[i], b.c[i]].every(Number.isFinite)) throw new Error('가격이 비어 있는 봉이 있어 분석을 멈췄습니다');
+  }
 }
 // 한 번에 60개까지만 받는 주소에 나눠 묻고 하나로 합친다. items 는 { 기호: 값 } 꼴이다.
 // 실패한 묶음이 있으면 partial 로 알리고 errors 에 { 기호: 까닭 } 으로 적는다. 모두 실패하면 그 까닭을 던진다.

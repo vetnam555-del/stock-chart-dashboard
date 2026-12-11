@@ -1,6 +1,7 @@
 // 근거 모으기와 보여 주기: 기술·재무·뉴스·거시·위험 근거를 한데 모아 강세·약세로 집계한다(종합 판단과 한눈에 보기가 같이 쓴다).
 import { h, fill, fmt, isNum, josa, tag, button } from '../ui/dom.js';
 import { getBars, getNews, getKrSummary, newsQuery, marketOf, isKrListed, isPartial, benchmarkNotes } from '../data/api.js';
+import { quoteFreshness } from '../ui/quote.js';
 import { sma } from '../lib/indicators.js';
 import { technicalLens, fundamentalLens, newsLens, macroLens, debate, investorChecklists, tidyNewsQuery, recentNewsQuery, cutBars, riskLens, lostLens, macroUnfit, missingDays, yearPair, yearBeta, riskSpan, betaSpan } from '../lib/analysis.js';
 import { scopeEvidence } from '../lib/evidencescope.js';
@@ -97,11 +98,16 @@ function checkedBy(F) {
   return cap || F.sector ? `나스닥 종목 요약으로 확인한 것: ${[cap ? '시가총액으로 주식 수의 기준' : '', F.sector ? '업종으로 금융업인지' : ''].filter(Boolean).join(', ')}` : '';
 }
 
+// 헤더와 별개로 이 분석에 실제로 투입한 일봉의 시각을 적는다. 조회일과 가격 기준일을 혼동하지 않도록 복사한 요약에도 보존한다.
+export function analysisQuoteInfo(b, now = Date.now() / 1000) {
+  if (!b?.c?.length) return { text: '분석 시세 없음', warning: true };
+  const q = quoteFreshness(b, { now }); return { text: '분석 시세: ' + [q.stamp.text, q.text].filter(Boolean).join(' · '), warning: q.warning };
+}
 // 기술 근거가 어느 날의 종가까지인지, 출처가 빠뜨린 봉이 있는지. 오늘 봉이 끝났고 빠진 봉도 없으면 null(알릴 것이 없음)
 export function barNote(a) {
   const L = a.live, b = a.bars, d = (L && L.missing) || [], gone = d.length ? `${d.length > 1 ? `${d[0]}~${d[d.length - 1]}` : d[0]} 봉은 출처가 값을 비워 보내` : ''; if (!L || !isNum(L.close)) return null;
   if (!L.open) return gone ? `${gone}, 그 봉 없이 계산했습니다.` : null;
-  return `지표와 신호는 ${fmt.date(L.t, b.gmtoffset)} 종가 ${fmt.price(L.close, b.currency)}까지로 계산했습니다. ${gone ? `${gone} 빠졌고, 오늘 봉은` : '그 뒤의 봉은'} 아직 끝나지 않아 넣지 않았습니다. 지금 값은 ${fmt.price(L.now, b.currency)} ${b.currency}입니다.`;
+  return `지표와 신호는 ${fmt.date(L.t, b.gmtoffset)} 종가 ${fmt.price(L.close, b.currency)}까지로 계산했습니다. ${gone ? `${gone} 빠졌고, 오늘 봉은` : '그 뒤의 봉은'} 아직 끝나지 않아 넣지 않았습니다. 진행 중인 봉에서 받은 값은 ${fmt.price(L.now, b.currency)} ${b.currency}입니다.`;
 }
 
 // 근거 한 줄(방향 표식 + 이름 + 값 + 출처 단추 + 설명). 단추를 누르면 출처·기준 시각·계산 방법이 그 줄 아래에 펼쳐진다.

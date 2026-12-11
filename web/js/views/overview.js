@@ -4,7 +4,7 @@ import { FinChart } from '../ui/chart.js';
 import { xyPlot, heatGrid, treemap, spark, barList, splitBar } from '../ui/plots.js';
 import { getSpark, getBars, getOrderbook, marketOf, mapLimit, benchmarkNotes, marketName } from '../data/api.js';
 import { loadCore, loadValuation, more, symbolTitle, shareBasisText, hold, refetch, freshLine, keepOpen, stopText, jumpText } from './common.js';
-import { loadAnalysis, loadEvidence, fillEvidence, lensTag, evidenceRow, barNote, debateNotes, riskNames, scoreScopeText, exampleComparison } from './evidence.js';
+import { loadAnalysis, loadEvidence, fillEvidence, lensTag, evidenceRow, barNote, analysisQuoteInfo, debateNotes, riskNames, scoreScopeText, exampleComparison } from './evidence.js';
 import { sma } from '../lib/indicators.js';
 import { foldSnap } from '../lib/paper.js';
 import { overviewBt, overviewWalk } from '../lib/overviewbt.js';
@@ -79,7 +79,7 @@ export default {
     mount(el.chart, h('div', { class: 'mini-chart' })); redo.push(drawChart); drawChart();
 
     // 칸마다 필요한 단계까지만 기다린다: 백테스트·위험은 시세, 가치평가는 재무, 근거는 뉴스까지(뉴스만 늦으면 나머지로 먼저 그린다)
-    const drawDebate = () => fillEvidence(el.debate, A, E, (a) => { const d = a.debate; return [isNum(d.bullShare) ? splitBar(d.bullShare) : null, h('div', { class: 'row' }, h('b', null, d.verdict), h('span', { class: 'muted' }, scoreScopeText(a) || `근거 ${d.known}개(전체 ${d.total}개 중) · 자료 충실도 ${fmt.pct(d.coverage, 0)}`)), debateNotes(a).map((x) => warn(x)),
+    const drawDebate = () => fillEvidence(el.debate, A, E, (a) => { const d = a.debate, qi = analysisQuoteInfo(a.bars); return [isNum(d.bullShare) ? splitBar(d.bullShare) : null, h('div', { class: 'row' }, h('b', null, d.verdict), h('span', { class: 'muted' }, scoreScopeText(a) || `근거 ${d.known}개(전체 ${d.total}개 중) · 자료 충실도 ${fmt.pct(d.coverage, 0)}`)), qi.warning ? warn(qi.text) : note(qi.text), debateNotes(a).map((x) => warn(x)),
       h('div', { class: 'pill-list' }, d.byLens.map(lensTag)), foldRows([...d.bull.slice(0, 3), ...d.bear.slice(0, 3)].map(evidenceRow)), barNote(a) ? note(barNote(a)) : null,
       Object.keys(a.errors).length ? note(`빠진 자료: ${Object.entries(a.errors).map(([k, v]) => `${{ fund: '재무', news: '뉴스', bench: '비교 지수', vix: 'VIX' }[k] || k}(${v})`).join(' · ')}`) : null, exampleComparison(a)]; });
     redo.push(() => keepOpen(el.debate, drawDebate)); drawDebate();
