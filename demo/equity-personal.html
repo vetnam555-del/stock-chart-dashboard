@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src data:; connect-src https://apis.data.go.kr; form-action 'none'; base-uri 'none'; object-src 'none'; frame-src 'none'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>개인 키로 일봉 분석 | 주식 차트 분석 대시보드</title>
+  <link rel="icon" href="data:,"><link rel="stylesheet" href="demo/equity-personal.css">
+  <script type="module" src="demo/equity-personal.js"></script>
+</head>
+<body><main>
+  <nav aria-label="분석 화면 이동"><a id="back" href="./">종목 차트로</a><a id="csv" href="./csv.html">내 일봉 파일로 분석</a></nav>
+  <header><p class="eyebrow">개인용 일봉 분석</p><h1 id="heading">종목 확인 중</h1><p class="intro" id="intro">조회한 종목과 같은 일봉만 사용합니다. 장중 가격이나 실시간 신호는 제공하지 않습니다.</p></header>
+  <section id="access" hidden aria-labelledby="access-head"><h2 id="access-head">개인 키로 일봉 받기</h2>
+    <p id="provider-info"></p><p><a id="provider-link" href="https://www.data.go.kr/data/15094808/openapi.do" target="_blank" rel="noopener noreferrer">공급처와 이용 조건 확인 (새 창)</a></p>
+    <form id="key-form" autocomplete="off">
+      <label for="api-key">본인에게 발급된 인증키</label><input id="api-key" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="512" required aria-describedby="key-help">
+      <p id="key-help" class="muted">키는 이 탭에서 공급처로만 보내고 입력칸에서 바로 지웁니다. 이 사이트나 GitHub에는 키와 시세를 저장하지 않습니다.</p>
+      <label class="check"><input id="terms" type="checkbox" required><span id="consent-text">이용 조건을 확인했으며, 제 키로 제 기기에서만 비영리로 분석합니다. 시세를 재배포하지 않습니다.</span></label>
+      <div class="buttons"><button id="get" type="submit" disabled>일봉 조회</button><button id="clear" type="reset" class="secondary">조회 취소 및 지우기</button></div>
+    </form>
+  </section>
+  <section id="unavailable" hidden aria-labelledby="unavailable-head"><h2 id="unavailable-head">조회할 수 없습니다</h2><p id="unavailable-text"></p></section>
+  <p id="status" role="status"></p><p id="error" role="alert"></p><noscript>종목을 확인하고 일봉을 분석하려면 자바스크립트를 켜 주세요. 자바스크립트 없이는 인증키를 받지 않습니다.</noscript>
+  <section id="results" hidden aria-labelledby="result-head">
+    <p class="eyebrow">확정 일봉 기준</p><h2 id="result-head" tabindex="-1">분석 결과</h2><p id="asof" class="asof"></p><dl id="facts" class="facts"></dl>
+    <h3>종가 추이</h3><figure id="figure" hidden><figcaption id="caption"></figcaption><svg viewBox="0 0 640 160" preserveAspectRatio="none" role="img" aria-labelledby="plot-title plot-desc"><title id="plot-title">거래일별 종가</title><desc id="plot-desc"></desc><polyline id="line" fill="none" points="" vector-effect="non-scaling-stroke"/></svg><div class="axis" aria-hidden="true"><span id="from"></span><span id="to"></span></div></figure><p id="onebar" class="muted"></p>
+    <h3>최근 일봉</h3><div class="table-box" tabindex="0" role="region" aria-label="최근 일봉 표, 좁은 화면에서 가로 스크롤"><table><caption id="table-caption"></caption><thead><tr><th scope="col">거래일</th><th scope="col">시가</th><th scope="col">고가</th><th scope="col">저가</th><th scope="col">종가</th><th scope="col">거래량(주)</th></tr></thead><tbody id="daily"></tbody></table></div><p id="notes" class="muted"></p>
+    <h3>EMA 눌림목 전략과 단순 보유</h3>
+    <form id="cost-form" autocomplete="off"><div class="costs">
+      <label>편도 수수료 (%)<input id="fee" type="number" value="0.05" min="0" max="5" step="0.01" inputmode="decimal" required></label>
+      <label>편도 슬리피지 (%)<input id="slip" type="number" value="0.05" min="0" max="5" step="0.01" inputmode="decimal" required></label>
+      <label>매도 거래세 (%)<input id="tax" type="number" value="0" min="0" max="5" step="0.0001" inputmode="decimal" required></label>
+    </div><button class="secondary" type="submit">입력한 비용으로 다시 계산</button></form>
+    <p id="strategy-note" role="status"></p><dl id="strategy" class="facts"></dl>
+    <details><summary>전략과 비용 계산 기준</summary><p>20일 EMA가 10봉 전보다 높고 저가가 20일 EMA에 닿은 뒤, 종가가 시가와 20·50일 EMA를 모두 웃돌면 진입 신호입니다. 보유 중 종가가 50일 EMA 아래면 청산 신호입니다. 첫 49봉은 준비 기간이며, 종가 신호 뒤 다음 거래일 시가로 체결합니다.</p><p>단순 보유는 같은 비교 기간의 첫 체결 가능 시가에 매수합니다. 양쪽 모두 수수료와 슬리피지를 적용하고 매도 체결에만 입력한 거래세를 붙입니다. 마지막 미청산분은 종가로 평가합니다. 세율 기본값 0%는 비과세를 뜻하지 않습니다. 실제 비용은 증권사에서 확인하세요.</p></details>
+  </section>
+  <footer>주문 기능은 없습니다. 과거 성과는 실제 거래 수익이나 미래 성과를 뜻하지 않습니다. 가격을 업무에 사용하거나 외부에 제공하려면 별도 이용 권한을 확인하세요.</footer>
+</main></body></html>
