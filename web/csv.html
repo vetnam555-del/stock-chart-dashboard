@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>내 일봉 CSV 분석 | 주식 차트 분석 대시보드</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="./css/csv.css">
+  <script type="module" src="./js/csv.js"></script>
+</head>
+<body>
+<main>
+  <a class="back" href="./index.html">대시보드로 돌아가기</a>
+  <header><p class="kicker">기기에서만 분석</p><h1>내 일봉 CSV 분석</h1>
+    <p>증권사 등에서 이미 받은 한 종목의 일봉 파일로 종가 흐름과 모의 거래 결과를 확인하세요. 파일 내용은 전송하거나 저장하지 않습니다.</p></header>
+  <section aria-labelledby="input-head">
+    <h2 id="input-head">분석할 파일</h2>
+    <form id="csv-form" autocomplete="off">
+      <label for="file">일봉 CSV 파일</label>
+      <input id="file" type="file" accept=".csv,text/csv" required aria-describedby="file-help">
+      <p class="hint" id="file-help">한 종목, UTF-8, 최대 2 MiB · 10,000봉. 최신 날짜가 위에 있는 파일도 읽습니다.</p>
+      <details class="guide"><summary>필수 열과 작성 형식 보기</summary>
+        <p>첫 줄은 열 이름, 다음 줄부터는 거래일당 한 행입니다. 쉼표로 구분하고, 열 순서는 바꿔도 됩니다. 아래는 실제 가격이 아닌 형식입니다.</p>
+        <pre><code>date,open,high,low,close,volume
+YYYY-MM-DD,시가,고가,저가,종가,거래량</code></pre>
+        <ul><li>날짜·시가·고가·저가·종가·거래량도 열 이름으로 쓸 수 있습니다. 날짜 열에는 일자, 거래일도 허용합니다. 날짜 예: 2024-02-29, 20240229, 2024.02.29, 2024/02/29.</li>
+          <li>선택 열은 <code>symbol</code>(<code>ticker</code> 또는 종목코드) 하나입니다. 모든 행에 같은 영문·숫자 코드를 적으세요. 열이 없으면 종목 혼합을 판별할 수 없습니다.</li>
+          <li>가격은 양수(최대 1조, 소수 8자리), 거래량은 0 이상의 정수입니다. 천 단위 쉼표는 <code>"1,000"</code>처럼 감싸세요. 단위·부호·지수 표기, 빈칸·중복 날짜·추가 열은 받지 않습니다.</li>
+          <li>원주가와 수정종가만 섞은 파일은 쓸 수 없습니다. 원주가 OHLC 네 열을 쓰거나, 제공처에서 같은 기준으로 보정한 OHLC 네 열을 쓰세요.</li></ul>
+      </details>
+      <div class="fields">
+        <div><label for="currency">파일의 가격 통화</label><select id="currency" required><option value="">통화 선택</option></select></div>
+        <div><label for="basis">파일의 가격 기준</label><select id="basis" required><option value="">가격 기준 선택</option><option value="raw">원주가 OHLC</option><option value="adjusted">네 가격 모두 수정 OHLC</option></select></div>
+        <div><label for="zone">거래소 시간대</label><select id="zone" required aria-describedby="date-help"><option value="other">모름 / 그 밖의 지역</option></select></div>
+      </div>
+      <p class="hint" id="date-help">거래소의 오늘 봉은 장 마감 후에도 제외합니다. 시간대를 모르면 모든 지역에서 이미 끝난 날짜만 씁니다. 미래 날짜는 오류로 처리합니다.</p>
+      <details id="costs"><summary>모의 거래 비용 변경 <span class="muted">(기본 편도 각각 0.05%)</span></summary>
+        <div class="fields costs"><div><label for="fee">편도 수수료 (%)</label><input id="fee" type="number" value="0.05" min="0" max="5" step="0.01" inputmode="decimal" required></div><div><label for="slip">편도 슬리피지 (%)</label><input id="slip" type="number" value="0.05" min="0" max="5" step="0.01" inputmode="decimal" required></div></div>
+        <p class="hint">슬리피지는 시가보다 불리하게 체결되는 비율입니다. 0~5% 안에서 소수 둘째 자리까지 입력하세요.</p>
+      </details>
+      <label class="check"><input id="confirm" type="checkbox" required> 이 파일은 한 종목의 일봉이며, 통화와 가격 기준을 확인했습니다.</label>
+      <div class="actions"><button id="analyze" type="submit" disabled>파일 분석</button><button type="reset" class="secondary">파일과 결과 지우기</button></div>
+    </form>
+    <p id="status" role="status"></p><p id="error" role="alert"></p>
+    <noscript>파일을 기기에서 분석하려면 자바스크립트가 필요합니다.</noscript>
+  </section>
+  <section id="result" hidden aria-labelledby="result-head">
+    <p class="kicker">사용자 제공 파일 · 가격 출처 미검증</p><h2 id="result-head" tabindex="-1">파일 분석 결과</h2>
+    <p id="identity"></p><dl class="facts" id="dates"></dl><p id="notices" class="note"></p>
+    <h3>종가 추이</h3><p id="price-empty" class="muted"></p>
+    <figure id="chart" hidden><figcaption id="chart-caption"></figcaption><svg viewBox="0 0 640 160" preserveAspectRatio="none" role="img" aria-labelledby="plot-title plot-desc"><title id="plot-title">거래일별 종가 선 그래프</title><desc id="plot-desc"></desc><polyline id="line" points="" fill="none" vector-effect="non-scaling-stroke"/></svg><div class="axis" aria-hidden="true"><span id="from"></span><span id="to"></span></div></figure>
+    <dl class="facts" id="prices"></dl>
+    <h3>EMA 눌림목 매수와 단순 보유</h3><p id="study-note"></p><dl class="facts" id="study"></dl>
+    <details><summary>어떤 규칙으로 계산하나요?</summary>
+      <p>20일 지수이동평균(EMA)이 10봉 전보다 높고 저가가 20일 EMA에 닿거나 그 아래일 때, 종가가 시가와 20일·50일 EMA를 모두 웃돌면 매수 신호입니다. 보유 중 종가가 50일 EMA 아래면 매도 신호입니다.</p>
+      <p>첫 49봉은 지표 준비에만 사용합니다. 50번째 봉 종가부터 판단해 다음 거래일 시가에 체결합니다. 비교 대상은 같은 기간 첫 체결 가능 시가에 매수한 뒤 보유합니다. 양쪽 모두 같은 편도 비용을 적용하고, 마지막 보유분은 팔지 않고 종가로 평가합니다.</p>
+      <p>매수만 하며 소수 단위 전액 투자를 가정합니다. 세금·환전·이자·호가 잔량은 반영하지 않습니다. 배당은 따로 더하지 않으며, 분할·배당 등이 가격에 반영됐는지는 제공처의 기준에 따릅니다. 별도 기간으로 검증한 결과나 실제 투자 실적이 아닙니다.</p>
+    </details>
+  </section>
+  <footer>이 화면은 시세를 제공하지 않습니다. 결과는 선택한 파일 안의 기록에만 해당하며 실시간 가격이나 투자 권유가 아닙니다.</footer>
+</main>
+</body></html>
