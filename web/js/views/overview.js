@@ -7,8 +7,8 @@ import { loadCore, loadValuation, more, symbolTitle, shareBasisText, hold, refet
 import { loadAnalysis, loadEvidence, fillEvidence, lensTag, evidenceRow, barNote, debateNotes, riskNames } from './evidence.js';
 import { sma } from '../lib/indicators.js';
 import { foldSnap } from '../lib/paper.js';
-import { runStrategy, adjustBars } from '../lib/backtest.js';
-import { strategyById } from '../lib/strategies.js';
+import { overviewBt, overviewWalk } from '../lib/overviewbt.js';
+import { warmRange } from '../lib/warmup.js';
 import { simpleReturns, monteCarlo, alignByDate, dividendCloses } from '../lib/stats.js';
 import { dcfSensitivity } from '../lib/valuation.js';
 import { allocate } from '../lib/portfolio.js';
@@ -84,9 +84,28 @@ export default {
       Object.keys(a.errors).length ? note(`빠진 자료: ${Object.entries(a.errors).map(([k, v]) => `${{ fund: '재무', news: '뉴스', bench: '비교 지수', vix: 'VIX' }[k] || k}(${v})`).join(' · ')}`) : null]; });
     redo.push(() => keepOpen(el.debate, drawDebate)); drawDebate();
 
-    put(el.bt, async () => { const a = await C(); fresh.set(a.at, [a.bars, a.benchBars]); const st = strategyById('emaPullback'), bb = adjustBars(a.bars), r = runStrategy(bb, st, st.defaults, {}), s = r && r.stats, b = r && r.benchStats; if (!s || !b) return note(`일봉이 ${fmt.int(a.bars.c.length)}개뿐이라 백테스트하지 않았습니다.`);
-      return [xyPlot({ height: 170, xType: 'time', off: a.bars.gmtoffset, yFormat: (v) => fmt.pct(v - 1, 0), series: [{ name: st.name, x: r.t, y: r.equity, color: '--s1' }, { name: '사서 보유', x: r.t, y: r.bench, color: '--s2' }], title: '전략과 사서 보유의 자산 곡선' }),
-        h('div', { class: 'stats' }, stat('총수익률', fmt.spct(s.totalReturn, 1), `사서 보유 ${fmt.spct(b.totalReturn, 1)}`), stat('샤프', fmt.num(s.sharpe, 2), `사서 보유 ${fmt.num(b.sharpe, 2)}`), stat('최대 낙폭', fmt.pct(s.maxDrawdown, 1), `사서 보유 ${fmt.pct(b.maxDrawdown, 1)}`), stat('거래 수·승률', `${s.trades}회`, fmt.pct(s.tradeWinRate, 0))),
+    let btRun = 0;
+    put(el.bt, async () => {
+      const my = ++btRun, stopped = () => !alive || my !== btRun, a = await C(); if (stopped()) return null;
+      fresh.set(a.at, [a.bars, a.benchBars]);
+      const wr = warmRange('1d', '5y'); let warmLost = false;
+      const wide = wr && a.bars.c.length ? await ctx.bars('1d', wr, sym).catch(() => { warmLost = true; return null; }) : null;
+      if (stopped()) return null;
+      const p = overviewBt(a.bars, wide, sym); if (p.error) return note(p.error);
+      const { full: r, bars: bb, strategy: st } = p, s = r.stats, b = r.benchStats, day = (t) => fmt.bar(t, bb.gmtoffset);
+      const trial = h('div', { class: 'col', role: 'status' }, note('보지 않은 시험 구간을 계산하는 중…'));
+      const drawTrial = async () => { try {
+        const w = await overviewWalk(p, stopped); if (stopped()) return;
+        if (!w) { mount(trial, note(`시험 구간을 만들 일봉이 부족합니다(계산 기간 ${fmt.int(p.count)}봉). 시험 수익률은 표시하지 않습니다.`)); return; }
+        mount(trial, h('b', null, '보지 않은 구간 검증'), note(`${day(w.from)} ~ ${day(w.to)} · 직전 ${w.trainBars}봉에서 고른 조건을 다음 구간에 적용했습니다.`),
+          h('div', { class: 'stats' }, stat('시험 전략 수익률', fmt.spct(w.strategyReturn, 1), `수익이 난 구간 ${w.wins} / ${w.folds}`), stat('같은 구간 단순 보유', fmt.spct(w.holdReturn, 1), `전략 거래 ${w.trades}회`)),
+          !w.trades ? note('시험 구간에 전략 거래가 없었습니다.') : null);
+      } catch (e) { if (!stopped()) mount(trial, errorBox(e, drawTrial)); } };
+      drawTrial();
+      return [h('div', { class: 'row' }, h('b', null, '전체 기간 · 고정 조건'), h('span', { class: 'muted' }, `${day(r.t[0])} ~ ${day(r.t[r.t.length - 1])}`)),
+        xyPlot({ height: 170, xType: 'time', off: bb.gmtoffset, yFormat: (v) => fmt.pct(v - 1, 0), series: [{ name: st.name, x: r.t, y: r.equity, color: '--s1' }, { name: '사서 보유', x: r.t, y: r.bench, color: '--s2' }], title: '전략과 사서 보유의 자산 곡선' }),
+        h('div', { class: 'stats' }, stat('총수익률', fmt.spct(s.totalReturn, 1), `사서 보유 ${fmt.spct(b.totalReturn, 1)}`), stat('샤프', fmt.num(s.sharpe, 2), `사서 보유 ${fmt.num(b.sharpe, 2)}`), stat('최대 낙폭', fmt.pct(s.maxDrawdown, 1), `사서 보유 ${fmt.pct(b.maxDrawdown, 1)}`), stat('거래 수·승률', `${s.trades}회`, fmt.pct(s.tradeWinRate, 0))), trial,
+        warmLost ? note('더 이른 일봉을 받지 못해 선택 기간 안에서만 지표를 준비했습니다.') : null,
         note(`${bb.adjusted ? '수정주가(배당 반영)' : '원래 가격(이 자료에는 수정주가가 없음)'} 기준으로, 백테스트 보기의 기본값과 같습니다. 수수료 0.05%, `, term('슬리피지'), ` 0.05%를 매수·매도마다 반영. 신호 다음 봉 시가 체결. 지난 성과가 앞으로도 이어진다는 뜻은 아닙니다.`)]; });
 
     put(el.val, async () => { const a = await V(); if (!a.F) return note(a.errors.fund || '재무 자료가 없습니다');
