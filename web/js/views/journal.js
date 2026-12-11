@@ -214,7 +214,9 @@ export default {
       let b = null; try { b = await getBars(o.symbol, '1d', '1mo', { ttl: 10000 }); } catch (e) { /* 아래에서 앞서 받은 값을 본다 */ } if (!still()) { if (alive && closeNote.isConnected) mount(closeNote, '청산가와 닫은 날짜를 확인한 뒤 저장을 누르세요.'); return; }
       const old = quotes.get(o.symbol), x = b && openRow(o, { price: b.c[b.c.length - 1], unit: b.currency }).x, y = x || openRow(o, old).x; if (!y) { mount(closeNote, '지금 값을 넣지 못했습니다. 닫은 값을 직접 넣어 주세요.'); return; }
       o.exit = +y.price.toFixed(digitsOf(y.price, unit)); C.exit.input.value = o.exit;
-      mount(closeNote, x ? `청산가에 ${quoteStamp(b).text} 기준 가격을 넣었습니다.${!b.live && b.meta && b.meta.regularMarketTime && !b.meta.quoteTimeKind ? ' 시세는 15~20분 늦을 수 있습니다.' : ''}` : `새 값을 받지 못해 ${clock(old.at)}에 받아 둔 값을 넣었습니다.`, tail);
+      const trade = x && !b.live && b.meta && b.meta.regularMarketTime > 0 && !b.meta.quoteTimeKind;
+      const basis = trade ? `마지막 체결(현지 ${fmt.at(b.meta.regularMarketTime, b.tz).slice(5)})` : x ? quoteStamp(b).text : '';
+      mount(closeNote, x ? `청산가에 ${basis} 기준 가격을 넣었습니다.${trade ? ' 시세는 15~20분 늦을 수 있습니다.' : ''}` : `새 값을 받지 못해 ${clock(old.at)}에 받아 둔 값을 넣었습니다.`, tail);
     };
     // 적던 것이 있으면 다른 항목을 열기 전에 먼저 저장하거나 그만두게 한다
     const busyForm = () => { if (editing == null || !dirty) return false; toast("적던 항목이 있습니다. 먼저 '저장'이나 '그만두기'를 눌러 주세요"); jump(); return true; };

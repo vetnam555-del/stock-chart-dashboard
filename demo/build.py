@@ -57,6 +57,8 @@ sub("js/app.js", [("okSaved ? saved.symbol : 'NVDA'", "okSaved ? saved.symbol : 
                   ("'시세는 거래소에 따라 15~20분 늦을 수 있습니다. '", "'가상자산은 실제 시세, 예시 종목은 지어낸 값입니다. '")])
 o = rd("js/views/options.js"); k = o.index("const EXAMPLES = ["); e = o.index("\n", k); wr("js/views/options.js", o[:k] + "const EXAMPLES = [['EXCHIP', '예시반도체'], ['EXSOFT', '예시소프트'], ['EXAUTO', '예시모터스'], ['SPY', '미국 대형주 ETF(예시)']];" + o[e:])
 
+# 웹판에서 일지에 새로 입력한 가격도 실제 거래쌍의 단위로 시작한다. 예전에 기록한 통화는 고치지 않는다.
+sub("js/lib/journal.js", [("q === 'USDT' || q === 'USDC' ? 'USD' : q; }   // 1달러에 맞춘 코인은 달러로 본다", "q === 'USD' ? 'USDT' : q; }   // 웹판의 -USD 기호는 바이낸스의 USDT 거래쌍이다")])
 sub("js/lib/macrostats.js", [("/-(USD|USDT|KRW)$/.test(s) ? 'UTC'", "/-KRW$/.test(s) ? 'Asia/Seoul' : /-(USD|USDT)$/.test(s) ? 'UTC'")])
 # 화면에 적힌 시세 출처의 이름: 체험판은 그곳에서 받지 않는다
 WORD = [(r"나스닥 (?:공개 자료|사이트)", "체험판 자료"), (r"나스닥 (?:공개 )?(?=종목 요약|요약|목록|산업 분류|시가총액|업종|표기|실적|기관|내부자|옵션)", "체험판 "), (r"나스닥(?! 종합| 100|\()", "체험판 자료"),
