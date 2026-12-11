@@ -24,6 +24,9 @@ export function deskRoute(hash, oldEntry=false) {
 }
 export const deskHash=(sym,view='chart')=>`#/${['chart','technical','backtest'].includes(view)?view:'chart'}/${encodeURIComponent(sym)}`;
 export const csvFor=e=>`csv.html?symbol=${encodeURIComponent(e.routeKey||e.symbol)}&name=${encodeURIComponent(e.name)}&market=${e.market}`;
+export const deskCsvFor=(e,mode='dark')=>csvFor(e)+'&panel=desk&theme='+(mode==='light'?'light':'dark');
+// 파일 내용 대신 고정 종류의 높이 메시지만 적용한다. 다른 프레임은 부모가 별도로 제외한다.
+export function deskPanelHeight(m){return m&&m.type==='stockdesk:local-height:v1'&&Number.isSafeInteger(m.height)&&m.height>=100&&m.height<=20000?m.height:null;}
 export const personalFor=e=>`personal.html?symbol=${encodeURIComponent(e.symbol)}`;
 export const tvPage=(e,tech=false)=>`https://kr.tradingview.com/symbols/${encodeURIComponent(e.exchange)}-${encodeURIComponent(e.ticker)}/${tech?'technicals/':''}`;
 export function queryView(q){return /(?:^|\s)(백테스트|backtest)\s*$/i.test(q)?'backtest':/(?:^|\s)(한눈에|overview|기술적\s*분석|분석|technical)\s*$/i.test(q)?'technical':'chart';}

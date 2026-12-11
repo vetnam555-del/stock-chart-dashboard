@@ -18,3 +18,25 @@ details { border-block-start:1px solid var(--line); margin-top:.95rem; } summary
 :focus-visible { outline:3px solid var(--accent); outline-offset:3px; } [hidden] { display:none!important; } #error { color:var(--err); font-weight:650; } #error:empty,#status:empty,.facts:empty { margin:0; }
 .facts { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,11rem),1fr)); margin:.9rem 0; gap:.55rem 1rem; } .facts div { border-top:1px solid var(--line); padding-top:.5rem; } dt { font-size:.88rem; } dd { margin:0; font-weight:650; font-variant-numeric:tabular-nums; }
 .note { background:var(--note); padding:.7rem .85rem; border-radius:.35rem; } figure { margin:.8rem 0; } .source-mode { border:0; padding:0; margin:0 0 .8rem; min-width:0; } .source-mode legend { font-weight:650; } .source-mode div { display:flex; flex-wrap:wrap; gap:.4rem 1.1rem; } .source-mode label { display:flex; align-items:center; gap:.4rem; min-height:2.6rem; margin:0; cursor:pointer; } .source-mode input { accent-color:var(--accent); margin:0; } textarea { resize:vertical; line-height:1.5; font-family:ui-monospace,monospace; } #selection { margin-top:1rem; } #selection p { margin:.15rem 0; } svg { display:block; width:100%; height:clamp(7rem,23vw,11rem); border-block:1px solid var(--line); } polyline { stroke:var(--accent); stroke-width:2; } .axis { display:flex; justify-content:space-between; } footer { margin-top:1.2rem; }
+
+.ohlc { --rise:#9c4336; --fall:#295b9d; --mean:#785408; }
+@media(prefers-color-scheme:dark){.ohlc { --rise:#ffab96; --fall:#8ebfff; --mean:#f4d76e; }}
+/* 80봉의 몸통 폭을 유지한다. 좁은 화면은 최신 봉(오른쪽)부터 보인다. */
+.ohlc figure { margin:.6rem 0; }
+.ohlc figcaption p { margin:.2rem 0; font-variant-numeric:tabular-nums; }
+.ohlc-option { display:flex; align-items:center; gap:.5rem; min-height:2.75rem; margin:0; font-size:.9rem; }
+.ohlc-option input { flex:none; width:1rem; height:1rem; accent-color:var(--accent); }
+.ohlc-scroll { overflow-x:auto; direction:rtl; border-block:1px solid var(--line); }
+.ohlc-scroll svg { direction:ltr; display:block; width:100%; min-width:39rem; height:auto; margin:0; border:0; }
+.ohlc text { fill:var(--text); font:13px system-ui,sans-serif; font-variant-numeric:tabular-nums; }
+.ohlc-grid { stroke:var(--line); stroke-dasharray:3 4; }
+.ohlc-up { color:var(--rise); } .ohlc-down { color:var(--fall); } .ohlc-flat { color:var(--text); }
+.ohlc-wick,.ohlc-doji,.ohlc-body { stroke:currentColor; stroke-width:1.4; fill:none; }
+.ohlc-down .ohlc-body,.ohlc-volume { fill:currentColor; }
+.ohlc .ohlc-average { fill:none; stroke:var(--mean); stroke-width:2; stroke-dasharray:5 3; pointer-events:none; }
+.ohlc-average-dot { fill:var(--mean); }
+.ohlc-note { margin:.55rem 0 .9rem; font-size:.88rem; }
+
+.in-desk[data-desk-theme="dark"]{color-scheme:dark;--bg:#0b0b0b;--paper:#191919;--text:#efefef;--dim:#b6bbc3;--line:#505862;--accent:#8abcf6;--on:#101c29;--note:#222831;--err:#ffb0ac}.in-desk[data-desk-theme="light"]{color-scheme:light;--bg:#f9f9f9;--paper:#fff;--text:#191919;--dim:#52575d;--line:#a4aab2;--accent:#1b5b97;--on:#fff;--note:#ecf2f7;--err:#8e2524}.in-desk main{max-width:none;margin:0;padding:0 1px 8px}.in-desk main>a.back,.in-desk header>p,.in-desk header>h1,.in-desk #selection a,.in-desk main>footer{display:none}.in-desk header{margin:0}.in-desk #selection{margin:0 0 .5rem}.in-desk #selection p{font-size:.88rem}.in-desk main>section{margin:.55rem 0;border-radius:5px}.in-desk h2{font-size:1.2rem}.in-desk .fields{grid-template-columns:repeat(auto-fit,minmax(min(100%,12rem),1fr))}.in-desk .ohlc-note{color:var(--dim)}
+
+.in-desk[data-desk-theme="dark"] .ohlc{--rise:#ffab96;--fall:#8ebfff;--mean:#f4d76e}.in-desk[data-desk-theme="light"] .ohlc{--rise:#9c4336;--fall:#295b9d;--mean:#785408}

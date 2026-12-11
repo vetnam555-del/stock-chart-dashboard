@@ -2,11 +2,19 @@
 import { DEFAULT_COSTS, readyIndex, runStrategy } from './backtest.js';
 import { strategyById } from './strategies.js';
 import { maxDrawdown } from './stats.js';
+export { dailyMetricRows } from './equityreadings.js';
 
 export const MAX_BYTES = 2 * 1024 * 1024, MAX_BARS = 10000;
 const DAY = 86400, REQUIRED = ['date', 'open', 'high', 'low', 'close', 'volume'];
 const HEADERS = new Map(Object.entries({ date: 'date', 날짜: 'date', 일자: 'date', 거래일: 'date', 거래일자: 'date', open: 'open', 시가: 'open', high: 'high', 고가: 'high', low: 'low', 저가: 'low', close: 'close', 종가: 'close', volume: 'volume', 거래량: 'volume', '거래량(주)': 'volume', symbol: 'symbol', ticker: 'symbol', 종목코드: 'symbol', 'adj close': 'adjClose', 수정종가: 'adjClose', 대비: 'change', 전일대비: 'change', 등락률: 'changePct', '등락률(%)': 'changePct', 거래대금: 'amount', '거래대금(원)': 'amount' }));
-const EXTRAS = new Set(['change', 'changePct', 'amount']);
+// KRX 개별종목 시세 추이의 전체·정규시장·애프터마켓 열. 전체 열만 거래량으로 쓰며 상세량을 더하거나 추정하지 않는다.
+for (const [base,field,unit] of [['거래량','volume','주'],['거래대금','amount','원']]) {
+  for (const [label,key] of [['전체',field],['정규시장',field+'Regular'],['애프터마켓',field+'After']]) {
+    for(const text of [base+'/'+label,base+'('+label+')',base+'_'+label,base+'('+unit+')/'+label]) HEADERS.set(text,key);
+  }
+}
+for(const [name,key] of [['시가총액','cap'],['시가총액(원)','cap'],['상장주식수','shares'],['상장주식수(주)','shares']])HEADERS.set(name,key);
+const EXTRAS = new Set(['change','changePct','amount','volumeRegular','volumeAfter','amountRegular','amountAfter','cap','shares']);
 const MAX_COLUMNS = new Set(HEADERS.values()).size;
 const BAD_TEXT = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff\ufffd]/;
 const DECIMAL = /^(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d{1,8})?$/;
@@ -123,7 +131,7 @@ export function parsePriceCsv(text) {
   const sep = lines[0].includes('\t') ? '\t' : ',';
   if (sep === '\t' && lines[0].includes(',')) rowError(1, '열 구분자가 섞였습니다. 헤더와 모든 행을 같은 쉼표 또는 탭으로 구분하세요.');
   const headers = cells(lines[0], 1, sep), keys = headers.map((cell) => {
-    const key = HEADERS.get(cell.toLowerCase());
+    const key = HEADERS.get(cell.toLowerCase().replace(/\s*\/\s*/g,'/'));
     if (!key) rowError(1, '지원하지 않는 열입니다. 계좌·체결·다른 식별 열을 제외하고 안내한 일봉 열만 남기세요.');
     return key;
   });
@@ -227,11 +235,13 @@ export function analyzePriceCsv(parsed, { currency, basis, zone, feePct, slipPct
   if (last.date > latest) rowError(last.line, `${last.date}은 미래 날짜입니다. 파일과 거래소 시간대를 확인하세요.`);
   const rows = all.filter((r) => r.date < cutoff), n = rows.length, closes = rows.map((r) => r.close);
   const dd = n >= 2 ? maxDrawdown(closes) : null;
-  let gap = null, longGaps = 0;
+  let gap = null, longGaps = 0, rawStep=null;
+  if(basis==='raw')for(let i=1;i<n;i++){const ratio=rows[i].open/rows[i-1].close;if(ratio>=1.5||ratio<=2/3){rawStep=rows[i].date;break;}}
   for (let i = 1; i < n; i++) { const days = (rows[i].t - rows[i - 1].t) / DAY; if (days >= 5) longGaps++; if (days > 7 && (!gap || days > gap.days)) gap = { days, from: rows[i - 1].date, to: rows[i].date }; }
   const out = { currency, basis, zone, feeBps, slipBps, taxBps, cutoff, lastFileDate: last.date, count: all.length, excluded: all.length - n, rows,
-    gap, change: n >= 2 ? closes[n - 1] / closes[0] - 1 : null, dd, zeroVolume: rows.filter((r) => r.volume === 0).length, study: null, reason: '' };
+    gap, rawStep, change: n >= 2 ? closes[n - 1] / closes[0] - 1 : null, dd, zeroVolume: rows.filter((r) => r.volume === 0).length, study: null, reason: '' };
   if (n < MIN_STRATEGY_BARS) out.reason = `전략 비교에는 확정 일봉 ${MIN_STRATEGY_BARS}개 이상이 필요합니다(첫 신호까지 ${firstSignal + 1}봉, 다음 시가 1봉). 현재 ${n}개입니다.`;
+  else if (rawStep) out.reason = rawStep+' 시가가 직전 확정 봉 종가의 1.5배 이상 또는 2/3 이하입니다. 분할·병합인지 실제 급변인지 원주가만으로 판별할 수 없어 전략과 보유 성과 비교를 보류합니다. 제공처에서 확인한 수정 OHLC로 다시 분석하세요. 차트와 가격 변동은 입력값 그대로입니다.';
   else if (out.zeroVolume) out.reason = '거래량이 0인 봉이 있어 시가 체결을 가정할 수 없습니다. 전략과 보유 비교를 생략합니다.';
   else if (longGaps * 2 >= n - 1) out.reason = '날짜 간격의 절반 이상이 5일 이상입니다. 주봉·월봉이나 누락된 일봉일 수 있어 전략을 계산하지 않습니다.';
   else {

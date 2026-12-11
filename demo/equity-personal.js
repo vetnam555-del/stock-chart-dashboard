@@ -80,10 +80,12 @@ export function personalLinks(e){return {back:'./#/chart/'+encodeURIComponent(e.
 async function init(){
   const by=id=>document.getElementById(id), txt=(id,s)=>{by(id).textContent=s;};
   const form=by('key-form'),costForm=by('cost-form');
-  let equity,lib,parsed=null,when=null,active=null,version=0;
+  let equity,lib,candles,parsed=null,when=null,active=null,version=0;
   function facts(id,kv){const frag=document.createDocumentFragment();for(const [k,v] of kv){const d=document.createElement('div'),term=document.createElement('dt'),val=document.createElement('dd');term.textContent=k;val.textContent=v;d.append(term,val);frag.append(d);}by(id).replaceChildren(frag);}
-  function hideStudy(){by('results').hidden=true;by('figure').hidden=true;by('line').setAttribute('points','');for (const id of ['asof','facts','caption','plot-desc','from','to','onebar','table-caption','daily','notes','strategy','strategy-note']) txt(id,'');}
-  function discard(){version++;active?.abort();active=null;parsed=null;when=null;by('api-key').value='';by('get').disabled=false;costForm.reset();hideStudy();txt('error','');txt('status','');}
+  function clearPlots(){candles?.clearCandles(by('candles'));by('figure').hidden=true;by('line').setAttribute('points','');for(const id of ['caption','plot-desc','from','to','onebar'])txt(id,'');}
+  function hideStudy(){by('results').hidden=true;clearPlots();for (const id of ['asof','facts','daily-readings','table-caption','daily','notes','strategy','strategy-note']) txt(id,'');}
+  function invalidate(){version++;active?.abort();active=null;parsed=null;when=null;by('get').disabled=false;hideStudy();txt('error','');txt('status','');}
+  function discard(){invalidate();by('api-key').value='';costForm.reset();}
   function costInputs(){return {feePct:by('fee').value,slipPct:by('slip').value,taxPct:by('tax').value};}
   function showStrategy(a){
     if (!a.study){txt('strategy-note',a.reason||'이 기간에는 전략을 비교할 수 없습니다.');facts('strategy',[]);return;}
@@ -94,15 +96,19 @@ async function init(){
     const currency=a.currency,px=v=>num.format(v)+' '+currency;
     txt('result-head',equity.name+' 일봉 분석');txt('asof',old?`오래된 자료: 분석 마지막 거래일은 ${last.date}로 거래소 오늘 기준 ${ageDays}일 전입니다. 아래는 이 과거 기간만의 결과입니다.`:`분석 마지막 거래일 ${last.date}. 조회 시각의 현재가가 아닙니다.`);by('asof').classList.toggle('old',old);
     facts('facts',[['기준일 종가',px(last.close)],['분석 기간',`${first.date} ~ ${last.date}`],['확정 일봉',`${a.rows.length}개`],['첫 종가 대비 마지막 종가',formatChange(a.change)],['종가 최대낙폭',formatChange(a.dd?.mdd)],['가격 기준','원주가 OHLC']]);
+    facts('daily-readings',lib.dailyMetricRows(a.rows,currency));
+    candles.renderCandles(by('candles'),a.rows,currency);
     if(plot){txt('caption','종가 범위 '+px(plot.min)+' ~ '+px(plot.max)+'. 가로축은 거래일 순서입니다.');txt('plot-desc',`${first.date} ${px(first.close)}에서 ${last.date} ${px(last.close)}까지의 확정 종가입니다.`);by('line').setAttribute('points',plot.points);txt('from',first.date);txt('to',last.date);by('figure').hidden=false;}else txt('onebar','확정 일봉 1개로는 종가 추이나 낙폭을 계산하지 않습니다.');
     const latest=a.rows.slice(-10).reverse(),frag=document.createDocumentFragment();txt('table-caption',`최근 ${latest.length}거래일, 최신순 · 가격 단위 ${currency}`);for(const r of latest){const tr=document.createElement('tr');for(const [i,x] of [r.date,r.open,r.high,r.low,r.close,r.volume].entries()){const td=document.createElement(i?'td':'th');if(!i)td.scope='row';td.textContent=i?num.format(x):x;tr.append(td);}frag.append(tr);}by('daily').replaceChildren(frag);
-    const cautions=[`출처: ${MARKETS[equity.market].source}. 거래소 현지 ${a.cutoff} 당일 봉은 장 마감 후에도 제외합니다(제외 ${a.excluded}개). 휴장·거래정지·누락 여부를 단정하지 않으며 빈 날을 채우지 않습니다. 분할·배당 등 기업행동을 보정하지 않았습니다.`];if(a.gap)cautions.push(`가장 긴 간격: ${a.gap.from} ~ ${a.gap.to} (${a.gap.days}일).`);if(a.zeroVolume)cautions.push(`거래량 0인 일봉 ${a.zeroVolume}개.`);txt('notes',cautions.join(' '));showStrategy(a);by('results').hidden=false;by('result-head').focus();
+    const cautions=[`출처: ${MARKETS[equity.market].source}. 거래소 현지 ${a.cutoff} 당일 봉은 장 마감 후에도 제외합니다(제외 ${a.excluded}개). 휴장·거래정지·누락 여부를 단정하지 않으며 빈 날을 채우지 않습니다. 분할·배당 등 기업행동을 보정하지 않았습니다.`];if(a.rawStep)cautions.push(a.rawStep+' 원주가에서 큰 가격 단절이 있어 지표에 기업행동 영향이 포함될 수 있습니다.');if(a.gap)cautions.push(`가장 긴 간격: ${a.gap.from} ~ ${a.gap.to} (${a.gap.days}일).`);if(a.zeroVolume)cautions.push(`거래량 0인 일봉 ${a.zeroVolume}개.`);txt('notes',cautions.join(' '));showStrategy(a);by('results').hidden=false;by('result-head').focus();
   }
   function blocked(s){by('access').hidden=true;by('unavailable').hidden=false;txt('unavailable-text',s);}
+  form.addEventListener('invalid',invalidate,true);
   form.addEventListener('reset',()=>{discard();txt('status','인증키와 이 탭의 조회 결과를 지웠습니다.');});
   window.addEventListener('pagehide',()=>{discard();by('terms').checked=false;});
   costForm.addEventListener('input',()=>{if(parsed){txt('strategy','');txt('strategy-note','바뀐 비용을 적용하려면 다시 계산을 누르세요.');}});
-  costForm.addEventListener('submit',e=>{e.preventDefault();if(!parsed)return;try{showStrategy(summarizeDaily(equity,parsed,lib,when,costInputs()).a);}catch(err){txt('strategy','');txt('strategy-note',safeNotice(err));}});
+  costForm.addEventListener('invalid',()=>{if(parsed){clearPlots();txt('strategy','');txt('strategy-note','비용 입력값을 확인한 뒤 다시 계산하세요.');}},true);
+  costForm.addEventListener('submit',e=>{e.preventDefault();if(!parsed)return;try{const summary=summarizeDaily(equity,parsed,lib,when,costInputs());if(by('candles').hidden)render(summary);else showStrategy(summary.a);}catch(err){clearPlots();txt('strategy','');txt('strategy-note',safeNotice(err));}});
   form.addEventListener('submit',async event=>{
     event.preventDefault();if(!equity||!lib||by('access').hidden)return;
     let key=by('api-key').value.trim();const cons=by('terms').checked;discard();
@@ -126,7 +132,7 @@ async function init(){
     txt('heading',equity.unverified?`${equity.symbol} (직접 입력, 상장 미확인)`:`${equity.name} (${equity.symbol})`);document.title=`${equity.name} 개인 일봉 분석 | 주식 차트 분석 대시보드`;
     const links=personalLinks(equity);by('back').href=links.back;by('csv').href=links.csv;
     const opts=MARKETS[equity.market];if(equity.market==='US' && (!ENABLE_US||!opts.source||!opts.url)){blocked('미국 주식은 이 화면에서 개인 키로 조회하지 않습니다. 종목 차트 또는 보유한 일봉 파일의 분석을 이용하세요.');return;}
-    lib=await import('../js/lib/pricecsv.js');txt('provider-info',opts.info);by('provider-link').href=opts.url;by('get').disabled=false;by('access').hidden=false;
+    [lib,candles]=await Promise.all([import('../js/lib/pricecsv.js'),import('../js/lib/ohlcplot.js')]);txt('provider-info',opts.info);by('provider-link').href=opts.url;by('get').disabled=false;by('access').hidden=false;
   }catch{txt('heading','개인 일봉 분석');blocked('분석 프로그램을 불러오지 못했습니다. 새로고침하거나 일봉 파일 분석을 이용하세요.');}
 }
 if(typeof document!=='undefined')init();
