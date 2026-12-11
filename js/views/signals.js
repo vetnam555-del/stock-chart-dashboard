@@ -12,6 +12,7 @@ import { emptyVolume } from '../lib/warmup.js';
 import { signalStudy, factorQuantiles, closedDaily, tick, inChunks, signalSteps, signalDefs, SIGNAL_KINDS, touchSteps, poolTouches, onePerCompany, lastNonPositive, hasOlder, pText, passSplit } from '../lib/eventstudy.js';
 import { FACTORS } from './chartdefs.js';
 import { mlCard, busyRow, swap, noReturns } from './mlcard.js';
+import { volumeComparison } from './breakoutvolume.js';
 import { symbolTitle } from './common.js';
 
 const RANGE_OPTS = ['5y', '10y', 'max'], HORIZONS = [1, 3, 5, 10, 20];
@@ -44,7 +45,7 @@ export default {
     const save = () => store.set('sig', st);
     let bars = null, catalog = [], dataP = null, token = 0, alive = true, chart = null, chartBars = null, scan = null, divAdj = false, older = false, dirty = false;
     let scanToken = 0, poolToken = 0; const broken = new Map();   // 시세를 받지 못해 멈춰 있는 카드: 이름 → 다시 그리는 함수
-    const el = Object.fromEntries(['pick', 'study', 'recent', 'chartNote', 'scanCtl', 'scanOut', 'facCtl', 'facOut', 'poolCtl', 'poolOut'].map((k) => [k, h('div', { class: 'col' })]));
+    const el = Object.fromEntries(['pick', 'study', 'volumeCompare', 'recent', 'chartNote', 'scanCtl', 'scanOut', 'facCtl', 'facOut', 'poolCtl', 'poolOut'].map((k) => [k, h('div', { class: 'col' })]));
     const info = h('span', { class: 'muted' }), chartBox = h('div', { class: 'mini-chart', style: { height: '300px' } });
     const date = (i) => fmt.date(bars.t[i], bars.gmtoffset);
     const failed = (e) => { console.error(e); return h('div', { class: 'error' }, h('b', null, '계산하지 못했습니다. '), String(e.message || e)); };
@@ -74,6 +75,7 @@ export default {
     };
     // 카드가 시세를 쓰는 곳. 받지 못하면 적어 두었다가, 나중에 받았을 때 again 으로 다시 그린다
     const dataFor = async (name, again) => { broken.delete(name); try { await data(); } catch (e) { broken.set(name, again); throw e; } };
+    const refreshVolume = () => fill(el.volumeCompare, async () => { await dataFor('volumeCompare', refreshVolume); return alive && bars ? volumeComparison(bars, catalog.find(c => c.key === 'ev:breakout20')?.idxs || []) : null; });
     // 지금 고른 신호와 그 신호가 난 봉 번호
     function current() {
       if (st.sel !== 'fx') return catalog.find((c) => c.key === st.sel) || catalog[0];
@@ -304,15 +306,16 @@ export default {
     const gap = { marginTop: '12px' }, pair = { display: 'flex', flexWrap: 'wrap', gap: '12px' };
     root.append(
       h('div', { class: 'view-h' }, h('h2', null, '신호 검증'), h('span', { class: 'sub' }, `${symbolTitle(S)} · 신호가 난 뒤의 수익률이 아무 날과 달랐는지 지난 일봉으로 확인합니다.`)),
-      h('div', { class: 'toolbar' }, field('기간', select(RANGE_OPTS.map((r) => [r, RANGE_LABEL[r] || r]), st.range, (v) => { st.range = v; save(); dataP = null; bars = null; resetScan(); resetPool(); refresh(); refreshFac(); ml.refresh(); }, { 'aria-label': '신호 검증 기간' })), info),
+      h('div', { class: 'toolbar' }, field('기간', select(RANGE_OPTS.map((r) => [r, RANGE_LABEL[r] || r]), st.range, (v) => { st.range = v; save(); dataP = null; bars = null; resetScan(); resetPool(); refresh(); refreshFac(); refreshVolume(); ml.refresh(); }, { 'aria-label': '신호 검증 기간' })), info),
       h('div', { style: pair }, flexCard('3 1 520px', '① 사건 연구: 신호 뒤 수익률', el.pick, el.study), flexCard('1 1 320px', '④ 최근 발생 목록', el.recent)),
+      h('div', { class: 'grid', style: gap }, card('고점 돌파와 거래량: 5봉 뒤 비교', el.volumeCompare)),
       h('div', { class: 'grid g2', style: gap }, card('가격 위에 신호 표시', chartBox, el.chartNote), card('③ 지표 값 구간별 이후 수익률', el.facCtl, el.facOut)),
       h('div', { class: 'grid', style: gap }, card('② 모든 신호 한 번에 훑기', el.scanCtl, el.scanOut)),
       h('div', { class: 'grid', style: gap }, card('⑥ 관심 종목 전체로 모아 검정: 목표와 손절, 어디에 먼저 닿았나', el.poolCtl, el.poolOut)),
       h('div', { class: 'grid', style: gap }, card(h('div', { class: 'row', style: { width: '100%' } }, h('h3', null, '⑤ 기계학습 팩터 모델'), h('span', { class: 'sub' }, '지표로 뒤따르는 수익률을 맞혀 보고, 보지 않은 구간에서 확인합니다')), ml.node)));
     mount(el.pick, loading()); mount(el.recent, loading()); mount(el.chartNote, loading()); mount(el.scanOut, scanHint());
     mount(el.poolOut, poolHint());
-    drawScanCtl(); drawFacCtl(); drawPoolCtl(); refresh(); refreshFac(); ml.refresh();
+    drawScanCtl(); drawFacCtl(); drawPoolCtl(); refresh(); refreshFac(); refreshVolume(); ml.refresh();
 
     return () => { alive = false; ml.destroy(); if (chart) chart.destroy(); };
   },
