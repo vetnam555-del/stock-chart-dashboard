@@ -160,24 +160,30 @@ function drawControls() {
 
 // ---------------------------------------------------------------- 종목 찾기
 // 보이는 결과는 늘 지금 칸에 적힌 말의 것이다. 글자가 바뀌면 앞 결과를 바로 지우고, 늦게 온 답은 버린다.
+// 공백으로 구분된 화면 이름만 명령으로 읽는다. 회사 이름의 공백과 일반 기호 검색은 그대로 둔다.
+const searchViews = { '차트': 'chart', chart: 'chart', '백테스트': 'backtest', backtest: 'backtest', '한눈에': 'overview', overview: 'overview' };
+function splitSearch(text) {
+  const m = /^(.+?)\s+(차트|chart|백테스트|backtest|한눈에|overview)$/i.exec(text);
+  return m ? { term: m[1], view: searchViews[m[2].toLowerCase()] } : { term: text, view: null };
+}
 function setupSearch() {
   const q = $('#q'), box = $('#results'), list = $('#results-list'), msg = $('#results-msg');
-  let items = [], sel = -1, token = 0, query = '', timer = null, pending = false, enter = false;
+  let items = [], sel = -1, token = 0, query = '', target = null, timer = null, pending = false, enter = false;
   const draw = (text = '') => {
     box.hidden = false; list.hidden = !items.length; mount(msg, text); msg.hidden = !text;
     mount(list, items.map((it, i) => h('div', { class: i === sel ? 'opt on' : 'opt', role: 'option', id: `opt-${i}`, 'aria-selected': String(i === sel), onmousedown: (e) => { e.preventDefault(); if (!e.button) pick(it); } },
-      h('span', { class: 'sym' }, it.symbol), h('span', { class: 'nm' }, it.name || ''), h('span', { class: 'ex' }, [it.exchange, KIND[it.type] || it.type].filter(Boolean).join(' · ')))));
+      h('span', { class: 'sym' }, it.symbol), h('span', { class: 'nm' }, it.name || ''), h('span', { class: 'ex' }, target ? `${VIEW_NAME[target]} 열기` : [it.exchange, KIND[it.type] || it.type].filter(Boolean).join(' · ')))));
     q.setAttribute('aria-expanded', String(items.length > 0)); if (sel >= 0) q.setAttribute('aria-activedescendant', `opt-${sel}`); else q.removeAttribute('aria-activedescendant');
     const on = sel >= 0 ? list.children[sel] : null; if (on && on.scrollIntoView) on.scrollIntoView({ block: 'nearest' });
   };
   // 기다리던 것까지 모두 그만두고 닫는다
-  const stop = () => { token++; clearTimeout(timer); items = []; sel = -1; query = ''; pending = false; enter = false; box.hidden = true; q.setAttribute('aria-expanded', 'false'); q.removeAttribute('aria-activedescendant'); };
-  const pick = (it) => { stop(); q.value = ''; q.blur(); ctx.setSymbol(it.symbol, it.name); };
+  const stop = () => { token++; clearTimeout(timer); items = []; sel = -1; query = ''; target = null; pending = false; enter = false; box.hidden = true; q.setAttribute('aria-expanded', 'false'); q.removeAttribute('aria-activedescendant'); };
+  const pick = (it) => { const view = target; stop(); q.value = ''; q.blur(); if (view) ctx.go(view, it.symbol, it.name); else ctx.setSymbol(it.symbol, it.name); };
   const rawOf = (text) => { const raw = normalizeSymbol(text); return SYMBOL_OK.test(raw) && !isKrCode(raw) ? raw : null; };
   // 고른 결과를 연다. 고른 것이 없으면 적은 말을 기호로 보고 연다(여섯 자리 숫자만으로는 시장을 알 수 없어 열지 않는다)
-  const open = () => { if (items[sel]) { pick(items[sel]); return; } const raw = rawOf(query); if (raw) pick({ symbol: raw }); };
+  const open = () => { if (items[sel]) { pick(items[sel]); return; } if (target) return; const raw = rawOf(query); if (raw) pick({ symbol: raw }); };
   const run = async () => {
-    const text = query, my = ++token; clearTimeout(timer);
+    const { term: text } = splitSearch(query), my = ++token; clearTimeout(timer);
     // 'brk.b'처럼 점으로 적은 주식 종류는 야후 표기(BRK-B)로 바꿔 찾는다. 적은 그대로 찾으면 그 주식은 없고 이름이 비슷한 펀드와 옵션만 온다
     const raw = normalizeSymbol(text), share = raw !== text.toUpperCase();
     try {
@@ -186,18 +192,18 @@ function setupSearch() {
       // 똑같은 기호가 있으면 그것을, 없으면 첫 결과를 고른다. 옵션 계약은 스스로 고르지 않는다
       sel = items.findIndex((it) => it.symbol === raw); if (sel < 0 && !share) sel = items.findIndex((it) => it.type !== 'OPTION');
       if (enter) { enter = false; open(); if (my !== token) return; }
-      draw(!items.length ? '찾지 못했습니다. 야후 파이낸스 표기(예: 005930.KS, 7203.T, BTC-USD)를 그대로 넣고 Enter를 눌러도 됩니다.' : isPartial(r) ? '일부 출처가 답하지 않아 빠진 종목이 있을 수 있습니다.' : '');
+      draw(!items.length && target ? '일치하는 종목이 없습니다. 종목명이나 기호를 확인해 주세요.' : !items.length ? '찾지 못했습니다. 야후 파이낸스 표기(예: 005930.KS, 7203.T, BTC-USD)를 그대로 넣고 Enter를 눌러도 됩니다.' : isPartial(r) ? '일부 출처가 답하지 않아 빠진 종목이 있을 수 있습니다.' : '');
       if (items.length) announce(`찾은 종목 ${items.length}개. 위아래 화살표로 고르고 Enter로 엽니다`);
     } catch (e) {
       if (my !== token) return; pending = false;
       if (enter) { enter = false; open(); if (my !== token) return; }   // 검색 출처가 쉬어도 기호를 알면 열 수 있다
-      draw(`검색하지 못했습니다: ${e.message}${rawOf(text) ? `. Enter를 누르면 적은 기호를 그대로 엽니다: ${rawOf(text)}` : ''}`);
+      draw(`검색하지 못했습니다: ${e.message}${!target && rawOf(text) ? `. Enter를 누르면 적은 기호를 그대로 엽니다: ${rawOf(text)}` : ''}`);
     }
   };
   const changed = () => {
     const text = q.value.trim(); if (text === query) return;   // 한글 입력을 마칠 때 같은 글자로 한 번 더 오는 일이 있다
     stop(); if (!text) return;
-    query = text; pending = true; draw('찾는 중…'); timer = setTimeout(run, 280);
+    query = text; target = splitSearch(text).view; pending = true; draw('찾는 중…'); timer = setTimeout(run, 280);
   };
   q.addEventListener('input', changed); q.addEventListener('focus', changed);
   q.addEventListener('keydown', (e) => {

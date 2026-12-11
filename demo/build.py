@@ -33,7 +33,7 @@ REPO = "https://github.com/vetnam555-del/stock-chart-dashboard"
 CSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' https://api.binance.com https://api.bithumb.com https://api.frankfurter.dev; object-src 'none'; base-uri 'none'; form-action 'none'"
 sub("index.html", [
     ('<meta charset="utf-8">', '<meta charset="utf-8">\n<meta http-equiv="Content-Security-Policy" content="%s">\n<meta name="description" content="브라우저에서 바로 써 보는 주식·가상자산 차트 분석 대시보드. 가상자산은 실제 시세, 주식은 지어낸 예시 값입니다.">' % CSP),
-    ('찾기: 삼성전자, 005930, NVDA, 7203.T …"', '찾기: 비트코인, ETH, 예시전자, 예시반도체 …"'),
+    ('찾기: 삼성전자 차트, NVDA 백테스트"', '찾기: 비트코인 차트, ETH 백테스트"'),
     ('<header class="top">', '<p class="trial" role="note"><b>웹 체험판</b> 가상자산은 바이낸스·빗썸의 <b>실제 시세</b>입니다. 이름에 \'예시\'가 붙은 회사·지수·ETF·선물은 <b>지어낸 값</b>입니다. <a href="%s" target="_blank" rel="noopener">실제 주식 시세로 쓰려면 내려받기</a></p>\n<header class="top">' % REPO),
     ('<script type="module" src="js/app.js"></script>', '<script type="module" src="demo/server.js"></script>\n<script type="module" src="js/app.js"></script>'),
 ])

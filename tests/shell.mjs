@@ -101,6 +101,13 @@ const app = async () => {
   q.focus(); type('000660'); key('Enter'); waiting.pop().fail(); await flush(); check('검색이 실패했을 때도 여섯 자리 숫자는 열지 않음', hash === '#/guide/AMD' && /검색하지 못했습니다/.test($('results-msg').textContent) && !/그대로 엽니다/.test($('results-msg').textContent), $('results-msg').textContent);
   type('tsla'); await advance(300); waiting.pop().fail(); await flush(); check('Enter 를 누르지 않았으면 열 수 있다고 알림', hash === '#/guide/AMD' && /그대로 엽니다: TSLA/.test($('results-msg').textContent), $('results-msg').textContent); key('Enter'); eq('그때 Enter', hash, '#/guide/TSLA');
 
+  // 종목 + 화면: 검색에는 종목만 보내고, 선택은 종목·화면이 든 주소 하나로 이동한다.
+  q.focus(); type('비트코인   차트'); await advance(300); const btc = waiting.pop(); eq('화면명과 구분 공백을 빼고 찾음', btc.q, '비트코인'); btc.answer([I('BTC-USD', '비트코인'), I('BTC-KRW', '비트코인(원화)')]); await flush();
+  check('검색 결과에 여는 화면 표시', /차트 열기/.test($('results-list').textContent)); key('ArrowDown'); key('Enter'); eq('고른 거래쌍의 차트로 이동', hash, '#/chart/BTC-KRW'); await flush(60);
+  q.focus(); type('ETH 백테스트'); key('Enter'); const eth = waiting.pop(); eth.answer([I('ETH-USD', '이더리움')]); await flush(); eq('응답 전 Enter도 올바른 종목·화면으로 이동', [eth.q, hash], ['ETH', '#/backtest/ETH-USD']);
+  q.focus(); type('NOTREAL Chart'); key('Enter'); waiting.pop().answer([]); await flush(); check('없는 대상은 이동하지 않고 알림', hash === '#/backtest/ETH-USD' && /일치하는 종목이 없습니다/.test($('results-msg').textContent)); key('Escape');
+  q.focus(); type('Example Bank'); await advance(300); const bank = waiting.pop(); eq('일반 복합 이름은 그대로 검색', bank.q, 'Example Bank'); bank.answer([]); key('Escape');
+
   // ---- 없는 종목, 단위
   dead.add('ZZZZQ'); location.hash = '#/guide/ZZZZQ'; check('종목을 바꾸면 앞 종목의 값이 바로 사라짐', !/\d/.test(document.title) && !/100|101/.test($('quote').textContent), document.title); await flush();
   check('없는 기호: 탭 제목과 안내', /^ZZZZQ 시세 없음/.test(document.title) && /이름으로 찾아/.test($('quote').textContent) && /돌아가기/.test($('quote').textContent), [document.title, $('quote').textContent]);
