@@ -99,12 +99,22 @@ export default {
     if (!ranges.includes(st.ranges[S.interval])) st.ranges[S.interval] = firstRange(S.interval, ranges);
     // 이 화면이 바꾼 것만 얹어 저장한다. 다른 창에서 그사이에 바꾼 설정을 예전 값으로 되돌리지 않게 하려는 것이다
     const copy = (x) => JSON.parse(JSON.stringify(x)); let base = copy(st);
-    const save = () => { const ok = store.set('bt', mergeSettings(store.get('bt', {}), base, st)); base = copy(st); return ok; };
+    // ④의 표시 필터와 ⑥의 종목 선택은 단일 종목 계산의 입력이 아니다.
+    const settingsKey = ({ onlyKept, multi, ...inputs }) => JSON.stringify(inputs);
+    const save = () => {
+      if (jobs.size && settingsKey(st) !== settingsKey(base)) {
+        for (const target of [el.gridOut, el.wfOut, el.lbOut]) if (jobs.has(target)) {
+          cancel(target); mount(target, note('설정이 바뀌어 이전 요청을 취소했습니다. 현재 설정으로 실행하려면 버튼을 눌러 주세요.'));
+        }
+      }
+      const ok = store.set('bt', mergeSettings(store.get('bt', {}), base, st)); base = copy(st); return ok;
+    };
     const market = marketOf(S.symbol), usable = STRATEGIES.filter((s) => fitsInterval(s, S.interval)), unusable = STRATEGIES.filter((s) => !fitsInterval(s, S.interval)), ivText = ((x) => (/봉$/.test(x) ? x : `${x}봉`))((INTERVALS.find(([iv]) => iv === S.interval) || [0, S.interval])[1]);
     // raw: 받은 그대로의 고른 기간. vis: 그것을 수정주가로 바꾼 것(차트에 그림). bars: 앞쪽에 지표 준비용 봉 off 개를 붙인 것(계산용, 봉 번호는 모두 이것 기준).
     // closed: 끝난 마지막 봉, endIdx: 계산에 쓰는 마지막 봉(끝나지 않은 봉은 하나까지만. 그 봉의 시가는 이미 정해져 있어 체결에 쓴다)
     let raw = null, wide = null, wideLost = false, vis = null, bars = null, off = 0, closed = -1, endIdx = -1, dataP = null, token = 0, loaded = -1, alive = true, chart = null, chartBars = null, last = null, lbRows = null, sentenceMsg = null, multiShown = null;
-    const jobs = new Map();
+    const jobs = new Map(), { symbol, interval, view } = S;
+    const current = () => alive && S.symbol === symbol && S.interval === interval && S.view === view;
     const el = Object.fromEntries(['ctl', 'res', 'chartNote', 'trades', 'gridCtl', 'gridOut', 'wfCtl', 'wfOut', 'lbCtl', 'lbOut', 'mCtl', 'mOut'].map((k) => [k, h('div', { class: 'col' })]));
     const info = h('span', { class: 'muted' }), chartBox = h('div', { class: 'mini-chart', style: { height: '340px' } });
 
@@ -126,25 +136,41 @@ export default {
     // 무거운 계산: 조금씩 나눠 돌리며 진행과 멈추기 단추를 보여 준다. 같은 칸에서 새로 시작하거나 설정이 바뀌거나 보기를 떠나면 버린다.
     // body 는 step(나눠서 할 계산, 하는 일, 세는 말)을 불러 계산하고 화면에 넣을 것을 돌려준다.
     const cancel = (target) => { const j = jobs.get(target); if (j) { j.stop(); jobs.delete(target); } };
-    async function heavy(target, body) {
+    async function heavy(target, body, finish = null) {
       cancel(target); const j = newJob(), bar = h('progress', { max: 1, value: 0, 'aria-label': '계산 진행' }), text = h('span', { class: 'muted' }, '계산 중…');
       const show = (label, part) => { if (j.off) return; text.textContent = label; bar.value = part; };
-      const halt = button('멈추기', () => { j.stop(true); halt.disabled = true; text.textContent = '멈추는 중…'; }, 'sm'), step = (gen, label) => runSteps(gen, { stopped: () => j.off, onStep: (x) => show(`${label} ${Math.floor((x.done / x.total) * 100)}%`, x.done / x.total) });
+      const halt = button('멈추기', () => { j.stop(true); halt.disabled = true; text.textContent = '멈추는 중…'; }, 'sm'), step = (gen, label) => runSteps(gen, { stopped: () => j.off || !current(), onStep: (x) => show(`${label} ${Math.floor((x.done / x.total) * 100)}%`, x.done / x.total) });
       jobs.set(target, j); mount(target, h('div', { class: 'row bt-job' }, bar, text, halt));
       let out;
-      try { out = await body({ step, show, j }); if (j.off && !j.user) return; }
-      catch (e) {
+      try {
+        out = await body({ step, show, j });
+        if (j.off && !j.user) return;
+        if (finish && jobs.get(target) === j && current()) { j.check(); out = finish(out); }
+      } catch (e) {
         if (j.off && !j.user) return;
         if (e.stopped) out = note('계산을 멈췄습니다. 하던 계산은 버렸습니다.');
         else { console.error(e); out = h('div', { class: 'error' }, h('b', null, '계산하지 못했습니다. '), String(e.message || e)); }
       }
-      if (jobs.get(target) === j) { jobs.delete(target); mount(target, out); }
+      if (jobs.get(target) === j) { jobs.delete(target); if (current()) mount(target, out); }
     }
-    // ②③④의 계산에 쓸 시세가 있는지. 없으면 단추를 눌러도 아무 일이 없는 것처럼 보이지 않게 까닭을 적는다.
-    // 기간을 바꿔 새로 받는 동안에는 앞 기간의 봉이 남아 있지만 그것으로 계산하지 않는다(다 받으면 봉 번호가 바뀌어 표의 날짜가 어긋난다).
-    function ready(target) {
-      const why = dataP && loaded !== token ? '시세를 받는 중입니다. 다 받은 뒤에 다시 눌러 주세요.' : !bars || loaded !== token ? "시세를 받지 못해 계산할 수 없습니다. 위 '결과' 칸에서 다시 시도를 눌러 주세요." : !bars.c.length ? '이 기간에는 받은 봉이 없어 계산할 수 없습니다. 기간이나 봉 간격을 바꿔 주세요.' : noReturns(bars, off);
-      if (why) { cancel(target); mount(target, note(why)); } return !why;
+    // ②③④는 기다릴 때부터 계산이 끝날 때까지 한 작업이다. 공유 시세 요청은 멈추지 않고 이 칸의 대기만 취소한다.
+    const NO_DATA = "시세를 받지 못해 계산할 수 없습니다. 위 '결과' 칸에서 다시 시도를 눌러 주세요.";
+    function single(target, body) {
+      if (!current() || (jobs.has(target) && !jobs.get(target).off)) return;
+      const my = token, request = dataP;
+      heavy(target, async (work) => {
+        const { j, show } = work;
+        if (request && loaded !== my) {
+          show('시세를 기다리는 중입니다. 받으면 바로 계산합니다.', 0);
+          try { await j.wait(request); } catch (e) { j.check(); return note(NO_DATA); }
+        }
+        j.check();
+        if (!current() || my !== token) return null;
+        if (!bars || !request || loaded !== my) return note(NO_DATA);
+        const why = !bars.c.length ? '이 기간에는 받은 봉이 없어 계산할 수 없습니다. 기간이나 봉 간격을 바꿔 주세요.' : noReturns(bars, off);
+        if (why) return note(why);
+        return body(work);
+      }, (out) => typeof out === 'function' ? out() : out);   // 순위표의 필터용 행도 이 작업이 살아 있을 때만 반영
     }
     const jump = (i) => { if (!chart || !chart.plotW) return; const shown = chart.plotW / chart.spacing; chart.end = Math.min(chart.total() + 3, i - off + shown / 2); chart.draw(); };
 
@@ -157,10 +183,13 @@ export default {
     };
     const data = () => {
       if (!dataP) {
-        const my = ++token; mount(info, '시세를 불러오는 중…');
+        const my = ++token; stale('all'); mount(info, '시세를 불러오는 중…');
         const wr = warmRange(S.interval, st.ranges[S.interval]); let lost = false;   // 앞쪽 봉은 못 받아도 계산은 한다(그때는 준비되지 않은 봉 수를 화면에 적는다)
-        dataP = Promise.all([ctx.bars(S.interval, st.ranges[S.interval]), wr ? ctx.bars(S.interval, wr).catch(() => { lost = true; return null; }) : null]).then(([b, w]) => { if (my !== token || !alive) return; raw = b; wide = w; wideLost = lost; loaded = my; prep(); drawCtl(); stale('all'); });   // stale: 받지 못했다는 글이 남지 않게
-        dataP.catch(() => { if (my !== token) return; dataP = null; if (alive) mount(info, '시세를 받지 못했습니다.'); });
+        dataP = Promise.all([ctx.bars(interval, st.ranges[interval], symbol), wr ? ctx.bars(interval, wr, symbol).catch(() => { lost = true; return null; }) : null]).then(([b, w]) => {
+          if (my !== token || !current()) return;
+          raw = b; wide = w; wideLost = lost; prep(); drawCtl(); loaded = my;
+        });
+        dataP.catch(() => { if (my !== token || !current()) return; dataP = null; mount(info, '시세를 받지 못했습니다.'); });
       }
       return dataP;
     };
@@ -171,9 +200,14 @@ export default {
       mount(el.wfOut, note('버튼을 누르면 학습 구간에서 조합을 고르고 바로 다음 시험 구간에 적용하기를 되풀이합니다. 시험 구간 성과만 이어 붙입니다.'));
       if (which === 'all') { drawMulti(); cancel(el.lbOut); lbRows = null; mount(el.lbOut, note(`버튼을 누르면 전략 ${usable.length}가지를 기본값으로 모두 돌려 위험 대비 성과 순으로 줄 세웁니다.`)); }
     }
+    let refreshId = 0;
     const refresh = () => fill(el.res, async () => {
-      try { await data(); } catch (e) { mount(el.trades, note('시세를 받지 못했습니다.')); mount(el.chartNote, note('시세를 받지 못했습니다.')); throw e; }
-      return alive && bars ? run() : null;
+      const id = ++refreshId;
+      try { await data(); } catch (e) {
+        if (!current() || id !== refreshId) return null;
+        mount(el.trades, note('시세를 받지 못했습니다.')); mount(el.chartNote, note('시세를 받지 못했습니다.')); throw e;
+      }
+      return current() && id === refreshId && loaded === token && bars ? run() : null;
     });
 
     // ---------------------------------------------------------------- ① 전략과 가정
@@ -402,9 +436,9 @@ export default {
         button('탐색 실행', runGrid, 'primary')));
     }
     function runGrid() {
-      if (!ready(el.gridOut)) return; const s = searchable();
-      if (!s || unfit(s)) { cancel(el.gridOut); mount(el.gridOut, note(s ? unfit(s) : NO_GRID)); return; }
-      heavy(el.gridOut, async ({ step }) => {
+      single(el.gridOut, async ({ step }) => {
+        const s = searchable();
+        if (!s || unfit(s)) return note(s ? unfit(s) : NO_GRID);
         // 계산하는 동안 입력 칸을 바꿔도 글과 표가 계산한 값과 어긋나지 않게 시작할 때의 값을 쓴다
         const o = { ...opts(), ...span() }, m = st.metric, { minTrades, split } = st, keys = Object.keys(s.grid), fast = cacheSignals(bars, s);
         const g = await step(gridSearchSteps(bars, fast, s.grid, o, { metric: m, minTrades }), '전체 기간에서 조합 돌리는 중');
@@ -456,9 +490,9 @@ export default {
         button('워크포워드 실행', runWf, 'primary'), h('span', { class: 'muted' }, `고르는 기준은 ②와 같습니다.`)));
     }
     function runWf() {
-      if (!ready(el.wfOut)) return; const s = searchable();
-      if (!s || unfit(s)) { cancel(el.wfOut); mount(el.wfOut, note(s ? unfit(s) : NO_GRID)); return; }
-      heavy(el.wfOut, async ({ step }) => {
+      single(el.wfOut, async ({ step }) => {
+        const s = searchable();
+        if (!s || unfit(s)) return note(s ? unfit(s) : NO_GRID);
         const m = st.metric, { train, test } = st, w = await step(walkForwardSteps(bars, s, s.grid, { ...opts(), ...span() }, { train, test, metric: m, minTrades: 2 }), '구간마다 조합을 고르고 시험하는 중');
         if (!w) return note(`자료가 모자랍니다. 봉이 ${train + 21}개는 있어야 합니다(지금 ${count()}개). 학습 구간을 줄이거나 기간을 늘려 주세요.`);
         const A = w.stats, B = w.benchStats, wins = w.folds.filter((f) => f.testReturn > 0).length;
@@ -492,7 +526,13 @@ export default {
     // 표의 값은 기본 매개변수로 낸 것이다. ①에 고쳐 둔 매개변수가 남아 있으면 누른 줄과 다른 값이 나오므로 기본값으로 되돌려 싣는다
     function useDefault(id) { const had = st.params[id], s = strategyById(id); if (had && paramText(s, curParams(s)) !== paramText(s, s.defaults)) toast(`${s.name}: ①에 고쳐 둔 매개변수(${paramText(s, curParams(s))})를 기본값으로 되돌려 실었습니다`); delete st.params[id]; st.mode = 'preset'; st.strat = id; save(); }
     // 앞 결과는 시작할 때 버린다. 남겨 두면 도는 중이나 멈춘 뒤에 '이어진 것만 보기'를 누를 때 옛 표가 새 결과처럼 나온다
-    function runLb() { if (!ready(el.lbOut)) return; lbRows = null; heavy(el.lbOut, async ({ step }) => { lbRows = await step(leaderboardSteps(bars, usable, { ...opts(), ...span() }, { split: 0.7 }), '전략을 하나씩 돌리는 중'); return lbNodes(); }); }
+    function runLb() {
+      single(el.lbOut, async ({ step }) => {
+        lbRows = null;
+        const rows = await step(leaderboardSteps(bars, usable, { ...opts(), ...span() }, { split: 0.7 }), '전략을 하나씩 돌리는 중');
+        return () => { lbRows = rows; return lbNodes(); };
+      });
+    }
     function lbNodes() {
       const ok = lbRows.filter((r) => !r.error), errs = lbRows.filter((r) => r.error), rows = ok.filter((r) => !st.onlyKept || kept(r) === 'kept'), bh = ok.find((r) => r.id === 'buyHold');
       const better = bh ? ok.filter((r) => r.id !== 'buyHold' && SH(r.full) > SH(bh.bench)).length : NaN, tell = (v) => ok.filter((r) => r.id !== 'buyHold' && kept(r) === v).length, few = tell('few'), unsure = tell('unsure');
@@ -619,8 +659,8 @@ export default {
     root.append(...[
       h('div', { class: 'view-h' }, h('h2', null, '백테스트'), h('span', { class: 'sub' }, `${S.name} (${S.symbol}) · 지난 자료에 규칙을 적용해 본 결과입니다. 앞으로의 수익을 뜻하지 않습니다.`)),
       h('div', { class: 'toolbar' },
-        field('기간', select(ranges.map((r) => [r, RANGE_LABEL[r] || r]), st.ranges[S.interval], (v) => { st.ranges[S.interval] = v; save(); dataP = null; stale('all'); refresh(); }, { 'aria-label': '백테스트 기간' })),
-        checkbox('수정주가 쓰기(배당 반영)', st.adjusted, (v) => { st.adjusted = v; save(); if (raw) prep(); stale('all'); refresh(); }), info),
+        field('기간', select(ranges.map((r) => [r, RANGE_LABEL[r] || r]), st.ranges[S.interval], (v) => { st.ranges[S.interval] = v; save(); dataP = null; refresh(); }, { 'aria-label': '백테스트 기간' })),
+        checkbox('수정주가 쓰기(배당 반영)', st.adjusted, (v) => { st.adjusted = v; save(); if (raw && loaded === token) prep(); stale('all'); refresh(); }), info),
       intraday ? note(`분봉은 받을 수 있는 기간이 짧아 표본이 적고 결과가 쉽게 흔들립니다. 이 화면에서 고를 수 있는 가장 긴 기간은 ${longest}입니다. 연 변동성·샤프는 장이 열린 시간의 봉 수로 1년을 셉니다(예: 미국 주식 1분봉 하루 390봉 × 252일, 가상자산 1분봉 1,440봉 × 365일). 80일보다 짧은 기간은 연환산 수익률을 내지 않습니다.`) : null,
       h('div', { style: intraday ? { ...pair, ...gap } : pair }, flexCard('1 1 320px', '① 전략과 가정', el.ctl), flexCard('3 1 520px', '결과', el.res)),
       h('div', { class: 'grid g2', style: gap }, card('가격 위 진입·청산', chartBox, el.chartNote), card('거래 내역', el.trades)),
@@ -629,7 +669,7 @@ export default {
       h('div', { class: 'grid', style: gap }, card('⑤ 전략 모의 운용(지금부터 앞으로)', paper.node)),
       h('div', { class: 'grid', style: gap }, card('⑥ 여러 종목으로 시험', el.mCtl, el.mOut))].filter(Boolean));
     mount(el.trades, loading()); mount(el.chartNote, loading());
-    drawCtl(); drawGridCtl(); drawWfCtl(); drawLbCtl(); drawMCtl(); stale('all'); refresh();
+    drawCtl(); drawGridCtl(); drawWfCtl(); drawLbCtl(); drawMCtl(); refresh();
     if (goTop) { goTop = false; el.ctl.scrollIntoView({ block: 'center' }); }
 
     return () => { alive = false; for (const k of [...jobs.keys()]) cancel(k); if (chart) chart.destroy(); paper.destroy(); };

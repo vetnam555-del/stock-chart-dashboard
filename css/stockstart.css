@@ -1,0 +1,19 @@
+html, body { height: auto; }
+body { display: block; }
+.stock-start { max-width: 740px; margin: 0 auto; padding: 26px 20px 56px; font-size: 15px; line-height: 1.65; }
+.stock-start nav { color: var(--text-2); margin-bottom: 22px; font-size: 13px; }
+.stock-start h1 { font-size: clamp(25px, 5vw, 34px); letter-spacing: -.04em; line-height: 1.2; margin-bottom: 12px; }
+.stock-start h2 { font-size: 19px; margin-bottom: 6px; }
+.stock-start section, .stock-start aside { border-top: 1px solid var(--border); margin-top: 24px; padding-top: 19px; }
+.stock-start p { max-width: 65ch; }
+.stock-start p:not(.lead), .stock-start aside { color: var(--text-2); }
+.stock-start .btn { display: inline-flex; align-items: center; text-decoration: none; color: var(--text); margin-top: 10px; min-height: 40px; }
+.stock-start .starts { display: flex; flex-wrap: wrap; gap: 0 8px; }
+.stock-start #request { margin-top: 14px; }
+.stock-start #requested-text { color: var(--text); font-weight: 600; }
+.stock-start details { margin-top: 14px; font-size: 14px; }
+.stock-start summary { cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+.stock-start ol { margin-bottom: 0; padding-left: 23px; }
+.stock-start li + li { margin-top: 4px; }
+.stock-start aside h2 { font-size: 15px; color: var(--text); }
+.stock-start aside p { font-size: 14px; }

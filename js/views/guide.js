@@ -125,7 +125,7 @@ const FEATURES = [
 const STATE = { ok: ['good', '●', '됨'], part: ['warning', '◐', '일부만 됨'], no: ['critical', '○', '안 됨'] };
 const VIEW_NAME = { chart: '차트', verdict: '종합 판단', scanner: '브리핑·스캐너', heatmap: '히트맵', backtest: '백테스트', signals: '신호 검증', performance: '성과·위험', valuation: '가치평가', targets: '예상 가격', portfolio: '포트폴리오', options: '옵션', orderbook: '호가·모의매매', journal: '일지·점검표', macro: '거시 지표', export: 'AI 내보내기' };
 
-const TRIAL = '지금 보시는 것은 웹 체험판입니다. 아래 안내는 내려받아 쓰는 판을 기준으로 적은 것이라, 실제 주식 시세·뉴스·공시·경제 일정처럼 체험판에 없는 기능도 나옵니다. 체험판의 가상자산 시세는 바이낸스와 빗썸, 환율은 유럽중앙은행 기준환율, 금리와 경제 통계는 이 페이지를 만든 날의 공식 통계입니다.';
+const TRIAL = '지금 보시는 것은 웹 체험판입니다. 아래 안내는 내려받아 쓰는 판을 기준으로 적은 것이라, 실제 주식 시세·뉴스·공시·경제 일정처럼 체험판에 없는 기능도 나옵니다. 체험판의 가상자산 시세는 바이낸스와 빗썸, 환율은 유럽중앙은행 기준환율, 금리와 경제 통계는 함께 저장한 공식 통계입니다. 항목마다 자료 기준일을 확인하세요.';
 const lines = (list) => h('div', { class: 'lines' }, list.map((x) => h('div', null, x)));
 const items = (...list) => h('ul', { class: 'says' }, list.map((x) => h('li', null, x)));
 
@@ -233,7 +233,7 @@ export default {
           '그린 선은 눌러서 고르고, 끌어서 옮기거나 Delete 글쇠로 지웁니다.',
           '그림마다 있는 \'표로 보기\'를 누르면 같은 값을 표로 볼 수 있습니다. 색 격자와 히트맵은 Tab으로 들어가 화살표로 칸을 옮깁니다.',
           '관심 종목은 위쪽 ★ 단추나 브리핑·스캐너 보기에서 넣고 뺍니다.',
-          '위쪽 시세는 1분쯤마다 새로 받습니다. 탭이 가려져 있는 동안은 쉬고, 다시 보이면 바로 받습니다.'].map((x) => h('li', null, x)))),
+          '위쪽 시세는 1분쯤마다 새로 받습니다. 탭이 가려져 있는 동안은 쉬고, 다시 보이면 바로 받습니다.'].map((x) => h('li', null, x))), note(h('a', { href: 'csv.html' }, '내 일봉 CSV 분석'), '에서는 증권사 등에서 받은 한 종목의 파일을 외부 전송 없이 확인할 수 있습니다.')),
         card('이 도구가 하지 않는 것', items('특정 종목을 사라거나 팔라고 권하지 않습니다. 근거와 계산을 보여 줄 뿐이고 판단은 쓰는 사람의 몫입니다.',
           '실제 주문을 보내지 않습니다. 증권사·거래소 계정, 비밀번호, 인증키(API 키)를 받지 않습니다.', '지난 자료로 계산한 결과가 앞으로도 맞는다고 보장하지 않습니다.', 'AI가 글을 써 주는 기능은 없습니다. 모든 문장은 정해진 규칙과 계산에서 나옵니다.'),
         h('div', { class: 'muted', style: { marginTop: '6px' } }, '보안'), h('div', { class: 'guide-kv' }, kv([['접속 범위', '이 컴퓨터 안에서만(127.0.0.1)'], ['바깥으로 나가는 요청', '아래 표의 출처 주소로만, 읽기 전용'], ['보내는 정보', '종목 기호와 검색어뿐. 개인 정보 없음'],
@@ -257,13 +257,13 @@ export default {
             '일본·홍콩·네덜란드 종목은 견줄 곳을 찾지 못했습니다.',
             '기관 보유·내부자 거래·실적 값은 애플 한 종목으로 나스닥 사이트 화면과 같음을 확인했습니다.',
             '미국 소비자물가 전년 대비는 노동통계국 지수로 계산한 값과 국제결제은행 값이 겹치는 104달 모두 소수 둘째 자리까지 같았습니다.'))),
-          card('지금 서버 상태', statusBox))));
+          card('이 탭의 자료 연결 상태', statusBox))));
     fill(statusBox, async () => { const s = await getStatus();
       const ms = (s.recent || []).filter((r) => r.status).map((r) => r.ms).sort((a, b) => a - b);
       return [kv([['켜진 지', `${Math.round(s.uptimeSec / 60)}분`], ['바깥 요청', `${fmt.int(s.upstreamCalls)}회`], ['저장해 둔 값으로 대신한 횟수', `${fmt.int(s.cacheHits)}회`], ['실패', `${fmt.int(s.errors)}회`],
         ['최근 응답 시간', ms.length ? `중앙값 ${fmt.int(ms[Math.floor(ms.length / 2)])}ms · 가장 느린 것 ${fmt.int(ms[ms.length - 1])}ms (최근 ${ms.length}건)` : '아직 없음']]),
         h('div', { class: 'muted', style: { marginTop: '6px' } }, '출처별 요청 수'), kv(Object.entries(s.byHost || {}).sort((a, b) => b[1] - a[1]).map(([k, v]) => [k, `${fmt.int(v)}회`])),
-        note(`요청할 때 밝히는 이름: ${s.userAgent}`)]; });
+        note(s.mode === 'browser' ? '이 탭에서 실제로 보낸 공급처 요청만 센 수치입니다. 새로 고치면 초기화되며 현재 장애 여부를 보장하지 않습니다.' : `요청할 때 밝히는 이름: ${s.userAgent}`)]; });
     fromHash(); window.addEventListener('hashchange', fromHash);
     return () => window.removeEventListener('hashchange', fromHash);
   },

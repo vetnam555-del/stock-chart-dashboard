@@ -5,7 +5,7 @@ import { getSecFacts, isUsListed } from '../data/api.js';
 import { dataGaps, secCompare, riskSpan, betaSpan } from '../lib/analysis.js';
 import { splitBar, barList } from '../ui/plots.js';
 import { checkItem, more, symbolTitle, shareBasisText, hold, refetch, freshLine, keepOpen, stopText } from './common.js';
-import { loadAnalysis, loadEvidence, fillEvidence, lensTag, evidenceRow, barNote, debateNotes, riskNames, scoreScopeText, exampleComparison } from './evidence.js';
+import { loadAnalysis, loadEvidence, fillEvidence, lensTag, evidenceRow, barNote, analysisQuoteInfo, debateNotes, riskNames, scoreScopeText, exampleComparison } from './evidence.js';
 
 const ERR_NAME = { fund: '재무제표', news: '뉴스', bench: '비교 지수', vix: 'VIX' };
 // 받지 못한 것(요청 실패)과 값이 비어 있는 것을 나눠 적는다.
@@ -19,9 +19,9 @@ const withLens = (it) => ({ ...it, note: [it.lens, it.note].filter(Boolean).join
 function summaryText(a, S) {
   const d = a.debate, b = a.bars, rk = a.risk, w = riskNames(a), last = b.t[b.t.length - 1], gaps = gapLines(a, 99), line = (x) => `- ${x.label}: ${x.value} (${[x.lens, x.showAsOf ? x.asOf : ''].filter(Boolean).join(', ')})`;
   return [
-    `[${S.name} ${S.symbol}] ${fmt.date(last, b.gmtoffset)} ${a.live.open ? '현재가(장중)' : '종가'} ${fmt.price(b.c[b.c.length - 1], b.currency)} ${b.currency} 기준`,
+    `[${S.name} ${S.symbol}] ${fmt.date(last, b.gmtoffset)} ${a.live.open ? '진행 중인 일봉 가격' : '일봉 종가'} ${fmt.price(b.c[b.c.length - 1], b.currency)} ${b.currency} 기준`,
     `${fmt.at(a.at / 1000)}에 받은 값`,
-    scoreScopeText(a), barNote(a), ...debateNotes(a).map((x) => `주의: ${x}`),
+    analysisQuoteInfo(b).text, scoreScopeText(a), barNote(a), ...debateNotes(a).map((x) => `주의: ${x}`),
     `집계: ${d.verdict} · ${isNum(d.bullShare) ? `강세 근거 ${fmt.pct(d.bullShare, 0)} 대 약세 근거 ${fmt.pct(1 - d.bullShare, 0)}` : '강세·약세 비율은 내지 않음'} (가중치 기준, 확인한 근거 ${d.known}개 / 전체 ${d.total}개${d.failed ? `, 받지 못한 항목 ${d.failed}개` : ''})`,
     '', '강세 쪽 근거', ...d.bull.slice(0, 6).map(line), '', '약세 쪽 근거', ...d.bear.slice(0, 6).map(line), '',
     a.stop ? '위험: 오래 거래되지 않아 내지 않음' : `위험: ${[isNum(rk.vol) ? `연 변동성 ${fmt.pct(rk.vol, 0)}(${rk.level})` : `연 변동성 없음(${rk.volWhy})`, `${w.mdd} ${fmt.pct(rk.mdd, 0)}`, isNum(rk.var95) ? `하루 VaR 95% ${fmt.pct(rk.var95, 1)}` : '', `${w.high} ${fmt.spct(rk.fromHigh, 0)}${a.live.open ? '(지금 값)' : ''}`, isNum(rk.beta) ? `베타 ${fmt.num(rk.beta, 2)}(${w.beta})` : ''].filter(Boolean).join(', ')}`,
@@ -51,15 +51,15 @@ export default {
       el.top, el.sides, el.lenses, el.checks, el.news);
 
     put(el.top, () => fillEvidence(el.top, full, base, (a) => {
-      fresh.set(a.at, [a.bars, a.benchBars]); const d = a.debate, rk = a.risk, w = riskNames(a), miss = Object.entries(a.errors), gaps = gapLines(a), text = summaryText(a, S);
+      fresh.set(a.at, [a.bars, a.benchBars]); const d = a.debate, rk = a.risk, w = riskNames(a), miss = Object.entries(a.errors), gaps = gapLines(a), qi = analysisQuoteInfo(a.bars);
       const steps = h('div', { class: 'steps' },
         h('div', { class: 'step' }, h('h4', null, '1. 강세 쪽이 내세울 근거'), d.bull.length ? d.bull.slice(0, 3).map((x) => h('div', null, `${x.label} — ${x.value}`)) : h('div', { class: 'muted' }, '강세로 분류된 근거가 없습니다')),
         h('div', { class: 'step' }, h('h4', null, '2. 약세 쪽이 내세울 반론'), d.bear.length ? d.bear.slice(0, 3).map((x) => h('div', null, `${x.label} — ${x.value}`)) : h('div', { class: 'muted' }, '약세로 분류된 근거가 없습니다')),
         h('div', { class: 'step' }, h('h4', null, '3. 위험 점검'), h('div', null, a.stop ? '오래 거래되지 않아 위험 값은 내지 않습니다' : `연 변동성 ${isNum(rk.vol) ? `${fmt.pct(rk.vol, 0)}(${rk.level})` : '-'} · ${w.mdd} ${fmt.pct(rk.mdd, 0)} · 하루 평균 진폭(ATR) ${fmt.pct(rk.atrPct, 1)}`),
           (gaps.length ? gaps : ['빠진 자료 없음']).map((x) => h('div', null, x)), h('div', null, `방향을 매기지 않은 항목 ${d.total - d.known}개`)));
       return [a.stop ? warn(stopText(a)) : null, h('div', { class: 'grid g3' },
-        card(h('div', { class: 'row', style: { width: '100%' } }, h('h3', null, '근거 집계'), h('span', { class: 'grow' }), button('요약 복사', () => copyText(text), 'xs ghost'), button('내려받기', () => download(`${S.symbol}_근거요약.txt`, text), 'xs ghost')),
-          scoreScopeText(a) ? h('p', { class: 'note' }, scoreScopeText(a)) : null,
+        card(h('div', { class: 'row', style: { width: '100%' } }, h('h3', null, '근거 집계'), h('span', { class: 'grow' }), button('요약 복사', () => copyText(summaryText(a, S)), 'xs ghost'), button('내려받기', () => download(`${S.symbol}_근거요약.txt`, summaryText(a, S)), 'xs ghost')),
+          qi.warning ? warn(qi.text) : note(qi.text), scoreScopeText(a) ? h('p', { class: 'note' }, scoreScopeText(a)) : null,
           isNum(d.bullShare) ? splitBar(d.bullShare, { left: '강세 근거', right: '약세 근거' }) : null,
           h('div', { class: 'row' }, h('span', { class: 'big' }, d.verdict), h('span', { class: 'muted' }, `가중치 합 ${fmt.num(d.bullWeight, 1)} 대 ${fmt.num(d.bearWeight, 1)}`)),
           h('div', { class: 'stats' }, stat('확인한 근거', `${d.known} / ${d.total}`, `${a.scope ? '확인 대상 중' : '자료 충실도'} ${fmt.pct(d.coverage, 0)}${d.failed ? ` · 받지 못한 항목 ${d.failed}개` : ''}`), isNum(d.agreement) ? stat('한쪽 쏠림', fmt.pct(d.agreement, 0), '0%는 팽팽, 100%는 한쪽뿐') : null),

@@ -137,41 +137,123 @@ export function exampleChart(sym, interval, range) {
 }
 
 // ---------------------------------------------------------------- 실제 값: 가상자산
-const net = new Map();
-// 캐시된 응답은 처음 받은 시각을 함께 돌려준다. 다시 조립한 시각이 체결이나 새 조회로 표시되지 않게 한다.
-async function getTimed(url, ttl, what, fromNetwork = true) {
-  const hit = net.get(url); if (hit && Date.now() - hit.at < ttl) return hit.p;
-  const p = (async () => { let r, err; for (const wait of [0, 700, 1800, 4000]) { if (wait) await new Promise((go) => setTimeout(go, wait * (0.8 + 0.4 * Math.random()))); err = null; try { r = await realFetch(url, { credentials: 'omit', referrerPolicy: 'no-referrer', ...(fromNetwork ? { cache: 'no-store' } : {}) }); } catch (e) { err = e; } if (!err && r.status !== 429) break; }   // 너무 잦다고 거절하면 잠깐 쉬었다가 다시 묻는다
-    if (err) { throw new Fail(`${what}에 닿지 못했습니다. 인터넷 연결이나 광고 차단 프로그램을 확인해 주세요`, 502); } if (r.status === 429 || r.status === 418) throw new Fail(`${what}이 잠시 요청을 막았습니다. 조금 뒤에 다시 받아 주세요`, 503); if (!r.ok) throw new Fail(r.status === 400 || r.status === 404 ? `${what}에 없는 종목이거나 받을 수 없는 기간입니다` : `${what}이 답하지 않았습니다(${r.status})`, r.status === 400 || r.status === 404 ? 404 : 502); return { value: await r.json(), receivedAt: Math.floor(now()) }; })();
-  net.set(url, { at: Date.now(), p }); p.catch(() => net.delete(url)); if (net.size > 300) net.delete(net.keys().next().value); return p;
+const net = new Map(), feeds = new Map();
+// 이 탭에서 실제로 공급처에 보낸 요청만 센다. 사용자의 검색어·기호·URL·파일 내용은 기록하지 않는다.
+const diag = { calls: 0, hits: 0, errors: 0, byHost: {}, recent: [] };
+const feedHost = u => /^https:\/\/(api\.(?:binance\.com|bithumb\.com|frankfurter\.dev))\//.exec(u)?.[1];
+// 대기열부터 본문 수신까지 한 번에 제한한다. 같은 요청은 합치고, 제한 응답은 공급처 전체에 적용한다.
+async function getTimed(url, ttl, what, fromNetwork = true, decode) {
+  const budget = 15000, hit = net.get(url), host = feedHost(url);
+  if (hit && Date.now() - hit.at < (hit.pending ? budget : ttl)) { if (host && !hit.pending) diag.hits++; return hit.p; }
+  if (!feeds.has(what)) feeds.set(what, { active: 0, queue: [], until: 0 });
+  const feed = feeds.get(what), limited = () => new Fail(`${what} 요청이 제한되었습니다. ${Math.max(1, Math.ceil((feed.until - Date.now()) / 1000))}초 뒤에 다시 받아 주세요`, 503);
+  if (Date.now() < feed.until) throw limited();
+  if (feed.queue.length >= 60) throw new Fail(`${what}에 대기 중인 요청이 많습니다. 잠시 뒤 다시 받아 주세요`, 503);
+  const rec = { at: Date.now(), pending: true, p: null };
+  rec.p = (async () => {
+    let wake, timer, done = false, startedAt = null;
+    const record = status => { if (host && startedAt !== null) { if (status !== 200) diag.errors++; diag.recent.push({ host, status, ms: Math.max(0, Date.now() - startedAt) }); if (diag.recent.length > 80) diag.recent.shift(); } };
+    const gate = new Promise((go) => { if (feed.active < 3) { feed.active++; go(); } else { wake = go; feed.queue.push(go); } });
+    const controller = typeof AbortController === 'function' ? new AbortController() : null;
+    const deadline = new Promise((_, reject) => { timer = setTimeout(() => {
+      if (done) return; done = true;
+      reject(new Fail(`${what} 응답 시간이 초과되었습니다. 잠시 뒤 다시 받아 주세요`, 504));
+      controller?.abort();
+    }, budget); });
+    const read = async () => {
+      await gate;
+      if (done) return;
+      if (Date.now() < feed.until) throw limited();
+      if (host) { startedAt = Date.now(); diag.calls++; diag.byHost[host] = (diag.byHost[host] || 0) + 1; }
+      let r; try { r = await realFetch(url, { credentials: 'omit', referrerPolicy: 'no-referrer', ...(fromNetwork ? { cache: 'no-store' } : {}), ...(controller ? { signal: controller.signal } : {}) }); }
+      catch (_) { throw new Fail(`${what}에 닿지 못했습니다. 인터넷 연결을 확인한 뒤 다시 받아 주세요`, 502); }
+      if (done) return;  // 취소를 무시한 전송이 뒤늦게 끝나도 새 캐시·제한 시간을 건드리지 않는다.
+      if (r.status === 429 || r.status === 418) {
+        const retry = r.headers?.get?.('Retry-After'), ms = /^\d+$/.test(retry) ? Number(retry) * 1000 : Date.parse(retry) - Date.now();
+        feed.until = Math.max(feed.until, Date.now() + (has(ms) ? Math.max(1000, ms) : 30000)); throw limited();
+      }
+      if (!r.ok) { const missing = r.status === 400 || r.status === 404; throw new Fail(missing ? `${what}에 없는 종목이거나 받을 수 없는 기간입니다` : `${what}이 답하지 않았습니다(${r.status})`, missing ? 404 : 502); }
+      let value; try { value = await r.json(); } catch (_) { throw new Fail(`${what}의 응답 본문을 읽지 못했습니다. 다시 받아 주세요`, 502); }
+      if (done) return;
+      const receivedAt = Math.floor(now()); return { value: decode ? decode(value, receivedAt) : value, receivedAt };
+    };
+    try {
+      const result = await Promise.race([deadline, read()]); rec.pending = false; rec.at = Date.now();
+      // 최신 페이지가 비어 실패한 조회는 곧바로 다시 받을 수 있다. 상장 전 과거 페이지의 빈 결과는 재사용한다.
+      if (decode && !result.value.length && ttl <= budget && net.get(url) === rec) net.delete(url);
+      record(200); return result;
+    } catch (e) { record(e.status || 502); throw e; }
+    finally {
+      done = true; if (typeof clearTimeout === 'function') clearTimeout(timer);
+      const i = wake ? feed.queue.indexOf(wake) : -1;
+      if (i !== -1) feed.queue.splice(i, 1); else if (feed.queue.length) feed.queue.shift()(); else feed.active--;
+    }
+  })();
+  net.set(url, rec); rec.p.catch(() => { if (net.get(url) === rec) net.delete(url); });
+  if (net.size > 300) net.delete(net.keys().next().value); return rec.p;
 }
 const get = (url, ttl, what) => getTimed(url, ttl, what, false).then((r) => r.value);
 const PAIR = /^([A-Z0-9]{2,12})-(USD|USDT|USDC|KRW|EUR|BTC|ETH)$/, BN = { '1m': '1m', '5m': '5m', '15m': '15m', '30m': '30m', '60m': '1h', '1h': '1h', '1d': '1d', '1wk': '1w', '1mo': '1M' }, SEC = { '1m': 60, '5m': 300, '15m': 900, '30m': 1800, '60m': 3600, '1h': 3600, '1d': DAY, '1wk': 7 * DAY, '1mo': 30 * DAY };
 const startOf = (range) => { const d = /^(\d+)d$/.exec(range || ''), span = d ? +d[1] : SPAN[range]; return span ? now() - span * DAY : Date.UTC(2017, 0, 1) / 1000; };
-async function binance(market, interval, range) {
-  const step = SEC[interval], from = Math.floor(startOf(range) / step) * step * 1000, pages = []; let a = from;
-  while (a < Date.now()) { pages.push(a); a += 1000 * step * 1000; }
-  const list = await Promise.all(pages.slice(-60).map((s, i, all) => getTimed(`https://api.binance.com/api/v3/klines?symbol=${market}&interval=${BN[interval]}&startTime=${s}${i < all.length - 1 ? `&endTime=${all[i + 1] - 1}` : ''}&limit=1000`, i < all.length - 1 ? 36e5 : 8000, '바이낸스')));
-  const out = []; for (const { value, receivedAt } of list) for (const k of value) { const b = { receivedAt, t: k[0] / 1000, o: +k[1], h: +k[2], l: +k[3], c: +k[4], v: +k[7] }; if (!out.length || b.t > out[out.length - 1].t) out.push(b); } return out;   // k[7]: 거래쌍의 호가 통화로 셈한 거래대금(야후의 가상자산 거래량과 같은 뜻)
+async function binance(market, interval, range, decode) {
+  const step = SEC[interval] * 1000, size = step * 1000, end = Date.now(), from = Math.max(Date.UTC(2009, 0, 1), Math.floor(startOf(range) * 1000 / step) * step), pages = Math.ceil((end - from) / size), out = [];
+  for (let i = Math.max(0, pages - 60); i < pages; i++) {
+    const s = from + i * size, past = i < pages - 1;
+    const { value } = await getTimed(`https://api.binance.com/api/v3/klines?symbol=${market}&interval=${BN[interval]}&startTime=${s}${past ? '&endTime=' + (s + size - 1) : ''}&limit=1000`, past ? 36e5 : 8000, '바이낸스', true, (rows, at) => decode(rows, at, s, past ? s + size : Infinity));
+    out.push(...value);
+  }
+  return out;
 }
-// 원화 시세는 빗썸에서 받는다. 업비트는 웹페이지가 보낸 요청을 10초에 한 번만 받아(응답 머리글 Remaining-Req: group=origin) 쓸 수 없다
-async function bithumb(market, interval, range) {
-  const kind = { '1d': 'days', '1wk': 'weeks', '1mo': 'months' }[interval] || `minutes/${STEP[interval]}`, from = startOf(range), span = 200 * SEC[interval], url = (to) => `https://api.bithumb.com/v1/candles/${kind}?market=${market}&count=200${to ? `&to=${new Date((to + 32400) * 1000).toISOString().slice(0, 19)}` : ''}`, ends = [], out = new Map();   // to: 한국 시각. 그 시각은 빼고 앞쪽을 준다
-  for (let to = Math.floor(now() / span) * span; to > from && ends.length < 90; to -= span) ends.push(to);
-  const take = ({ value, receivedAt }) => { for (const k of value) if (!out.has(k.candle_date_time_utc)) out.set(k.candle_date_time_utc, { receivedAt, t: Date.parse(`${k.candle_date_time_utc}Z`) / 1000, o: k.opening_price, h: k.high_price, l: k.low_price, c: k.trade_price, v: k.candle_acc_trade_price }); };
-  take(await getTimed(url(0), 8000, '빗썸')); for (let a = 0; a < ends.length; a += 8) { const got = await Promise.all(ends.slice(a, a + 8).map((to) => getTimed(url(to), 36e5, '빗썸'))); got.forEach(take); if (got.some((g) => !g.value.length)) break; }
-  return [...out.values()].sort((a, b) => a.t - b.t).filter((b) => b.t >= from - SEC[interval]);
+// 빗썸은 체결이 없는 시간의 봉을 주지 않는다. 시각 간격을 추측하지 않고 가장 오래된 봉 직전부터 이어 받는다(to: 한국 시각, 미포함).
+async function bithumb(market, interval, range, decode) {
+  const kind = { '1d': 'days', '1wk': 'weeks', '1mo': 'months' }[interval] || `minutes/${STEP[interval]}`, from = startOf(range), out = [];
+  let to = 0;
+  for (let i = 0; i <= 90; i++) {
+    const url = `https://api.bithumb.com/v1/candles/${kind}?market=${market}&count=200${to ? '&to=' + new Date((to + 32400) * 1000).toISOString().slice(0, 19) : ''}`;
+    const { value } = await getTimed(url, to ? 36e5 : 8000, '빗썸', true, (rows, at) => decode(rows, at, 0, to ? to * 1000 : Infinity));
+    out.push(...value);
+    if (value.length < 200 || value[value.length - 1].t <= from - SEC[interval]) break;
+    to = value[value.length - 1].t;
+  }
+  return out.reverse().filter((b) => b.t >= from - SEC[interval]);
 }
 async function coinBars(sym, interval, range) {
-  const m = PAIR.exec(sym); if (!m) throw new Fail('체험판에서 열 수 없는 가상자산입니다'); if (!BN[interval]) throw new Fail('체험판에 없는 봉 간격입니다');
-  const base = m[1], quote = m[2] === 'USD' ? 'USDT' : m[2], kr = quote === 'KRW';
-  const bars = kr ? await bithumb(`KRW-${base}`, interval, range) : await binance(`${base}${quote}`, interval, range);
-  if (!bars.length) throw new Fail('받은 봉이 없습니다'); return { bars, kr, base, quote };
+  const m = PAIR.exec(sym); if (!m) throw new Fail('체험판에서 열 수 없는 가상자산입니다'); if (!Object.hasOwn(BN, interval)) throw new Fail('체험판에 없는 봉 간격입니다');
+  const base = m[1], quote = m[2] === 'USD' ? 'USDT' : m[2], kr = quote === 'KRW', market = kr ? 'KRW-' + base : base + quote, what = kr ? '빗썸' : '바이낸스';
+  const invalid = (field) => new Fail(`${what} ${market} 봉의 ${field} 확인에 실패해 시세와 수익률을 계산하지 않았습니다`, 502);
+  const num = (x) => typeof x === 'number' || (typeof x === 'string' && /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(x)) ? Number(x) : NaN;
+  const decode = (rows, receivedAt, lo, hi) => {
+    if (!Array.isArray(rows) || rows.length > (kr ? 200 : 1000)) throw invalid('응답 형식');
+    let previous;
+    return rows.map((k) => {
+      if (kr ? (!k || typeof k !== 'object' || Array.isArray(k)) : (!Array.isArray(k) || k.length < 8)) throw invalid('자료 형식');
+      if (kr && 'market' in k && k.market !== market) throw invalid('거래쌍');
+      let ms;
+      if (kr) {
+        // timestamp는 봉 시작이 아니다. UTC 시작 시각만 읽고, 2월 30일처럼 자동 보정된 날짜도 거른다.
+        const stamp = typeof k.candle_date_time_utc === 'string' && /^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.000)?Z?$/.exec(k.candle_date_time_utc);
+        ms = stamp ? Date.parse(stamp[1] + 'Z') : NaN;
+        if (!has(ms) || new Date(ms).toISOString().slice(0, 19) !== stamp[1]) throw invalid('시각');
+      } else ms = num(k[0]);  // [0]은 봉 시작(ms). [6]은 아직 오지 않았을 수도 있는 종료 시각이다.
+      if (!Number.isSafeInteger(ms) || ms < Date.UTC(2009, 0, 1) || ms % 60000 !== 0 || ms > receivedAt * 1000 || ms < lo || ms >= hi || (previous != null && (kr ? ms >= previous : ms <= previous))) throw invalid('시각 또는 순서');
+      previous = ms;
+      const [o, h, l, c, v] = (kr ? [k.opening_price, k.high_price, k.low_price, k.trade_price, k.candle_acc_trade_price] : [k[1], k[2], k[3], k[4], k[7]]).map(num);
+      if (![o, h, l, c].every((p) => has(p) && p > 0) || l > Math.min(o, c) || h < Math.max(o, c)) throw invalid('시가·고가·저가·종가');
+      if (!has(v) || v < 0) throw invalid('거래대금');
+      return { t: ms / 1000, o, h, l, c, v, receivedAt };  // v는 수량이 아니라 호가 통화 단위. 무거래 봉의 0은 유효하다.
+    });
+  };
+  const bars = await (kr ? bithumb : binance)(market, interval, range, decode);
+  if (!bars.length) throw new Fail(`${what} ${market}의 요청 기간에 받은 봉이 없어 시세와 수익률을 계산할 수 없습니다`, 404);
+  return { bars, kr, base, quote };
 }
 async function coinChart(sym, interval, range) {
-  const { bars, kr, base, quote } = await coinBars(sym, interval, range), last = bars[bars.length - 1], z = kr ? 32400 : 0, zone = kr ? ['KST', 'Asia/Seoul'] : ['UTC', 'UTC'], d0 = Math.floor((now() + z) / DAY) * DAY - z, year = await coinBars(sym, '1d', '1y').then((x) => x.bars, () => bars), today = year[year.length - 1], before = year[year.length - 2] || today, name = `${COIN[base] || base}${kr ? '(원화)' : ''}`, span = (a, b) => ({ timezone: zone[0], start: a, end: b, gmtoffset: z });
-  const meta = { currency: quote, symbol: sym, marketPair: `${base}/${quote}`, exchangeName: kr ? 'BTH' : 'BNC', fullExchangeName: kr ? '빗썸' : '바이낸스', instrumentType: 'CRYPTOCURRENCY', firstTradeDate: bars[0].t, quoteReceivedAt: last.receivedAt, gmtoffset: z, timezone: zone[0], exchangeTimezoneName: zone[1], regularMarketPrice: last.c, fiftyTwoWeekHigh: Math.max(...year.map((b) => b.h)), fiftyTwoWeekLow: Math.min(...year.map((b) => b.l)), regularMarketDayHigh: today.h, regularMarketDayLow: today.l, regularMarketVolume: today.v, longName: name, shortName: name, chartPreviousClose: before.c, previousClose: before.c, priceHint: 2, dataGranularity: interval, currentTradingPeriod: { pre: span(d0, d0), regular: span(d0, d0 + DAY - 60), post: span(d0 + DAY - 60, d0 + DAY - 60) }, hasPrePostMarketData: false };
-  return pack(sym, interval, bars, meta, { adj: interval === '1d' ? bars.map((b) => b.c) : null, source: `${kr ? '빗썸' : '바이낸스'} 공개 시세(${base}/${quote})`, fetchedAt: last.receivedAt });
+  const { bars, kr, base, quote } = await coinBars(sym, interval, range), last = bars[bars.length - 1], z = kr ? 32400 : 0, zone = kr ? ['KST', 'Asia/Seoul'] : ['UTC', 'UTC'], d0 = Math.floor((now() + z) / DAY) * DAY - z, name = `${COIN[base] || base}${kr ? '(원화)' : ''}`, span = (a, b) => ({ timezone: zone[0], start: a, end: b, gmtoffset: z });
+  let year, dailyError;
+  try { year = interval === '1d' && range === '1y' ? bars : (await coinBars(sym, '1d', '1y')).bars; } catch (e) { dailyError = e.message; }
+  const weeks = year?.filter((b) => b.t > now() - 52 * 7 * DAY), days = year || (interval === '1d' ? bars : []), tip = days[days.length - 1], today = tip && now() - tip.t < DAY ? tip : null, prev = days[days.length - 2], before = today && prev && today.t - prev.t === DAY ? prev.c : null;
+  const meta = { currency: quote, symbol: sym, marketPair: `${base}/${quote}`, exchangeName: kr ? 'BTH' : 'BNC', fullExchangeName: kr ? '빗썸' : '바이낸스', instrumentType: 'CRYPTOCURRENCY', firstTradeDate: bars[0].t, quoteReceivedAt: last.receivedAt, gmtoffset: z, timezone: zone[0], exchangeTimezoneName: zone[1], regularMarketPrice: last.c, fiftyTwoWeekHigh: weeks?.length ? Math.max(...weeks.map((b) => b.h)) : null, fiftyTwoWeekLow: weeks?.length ? Math.min(...weeks.map((b) => b.l)) : null, regularMarketDayHigh: today?.h ?? null, regularMarketDayLow: today?.l ?? null, regularMarketVolume: today?.v ?? null, longName: name, shortName: name, chartPreviousClose: before, previousClose: before, priceHint: 2, dataGranularity: interval, currentTradingPeriod: { pre: span(d0, d0), regular: span(d0, d0 + DAY - 60), post: span(d0 + DAY - 60, d0 + DAY - 60) }, hasPrePostMarketData: false };
+  return pack(sym, interval, bars, meta, { adj: interval === '1d' ? bars.map((b) => b.c) : null, source: `${kr ? '빗썸' : '바이낸스'} 공개 시세(${base}/${quote})`, fetchedAt: last.receivedAt, ...(dailyError ? { partial: true, errors: { daily: dailyError } } : {}) });
 }
 
 // ---------------------------------------------------------------- 실제 값: 환율(유럽중앙은행 기준환율, 영업일마다 한 번)과 미국 국채 수익률
@@ -261,10 +343,17 @@ async function orderbook(ex, sym, limit) {
 const clean = (s) => String(s || '').toUpperCase().replace(/\s+/g, '');
 export function search(q) {
   const k = clean(q), out = []; if (!k) return { items: [], errors: [], partial: false };
-  for (const [c, name] of COINS) for (const [tail, what] of [['USD', ''], ['KRW', '(원화)']]) { const s = `${c}-${tail}`; if (s === 'LTC-KRW') continue; if (clean(name).includes(k) || s.includes(k) || k === `${c}USDT`) out.push({ symbol: s, name: name + what, exchange: tail === 'KRW' ? '빗썸 실시간' : '바이낸스 실시간', type: 'CRYPTOCURRENCY', via: '체험판' }); }
+  // 표기한 거래쌍만 돌려준다. BTCUSDT 검색에 빗썸 BTC/KRW가 같이 나오지 않게 한다.
+  const pair = /^([A-Z0-9]{2,12})[-/]?(USDT|USDC|KRW|USD|EUR|BTC|ETH)$/.exec(k), won = /^KRW-([A-Z0-9]{2,12})$/.exec(k);
+  const base = won ? won[1] : pair && pair[1], unit = won ? 'KRW' : pair && pair[2];
+  if (base && COIN[base] && base !== unit && !(base === 'LTC' && unit === 'KRW')) return { items: [{ symbol: base + '-' + (unit === 'USDT' || unit === 'USD' ? 'USD' : unit), name: COIN[base] + (unit === 'KRW' ? '(원화)' : ''), exchange: (unit === 'KRW' ? '빗썸 ' : '바이낸스 ') + base + '/' + (unit === 'USD' ? 'USDT' : unit), type: 'CRYPTOCURRENCY', via: '체험판' }], errors: [], partial: false };
+  for (const [c, name] of COINS) for (const [tail, what] of [['USD', ''], ['KRW', '(원화)']]) { const s = `${c}-${tail}`; if (s === 'LTC-KRW') continue; if (clean(name).includes(k) || s.includes(k)) out.push({ symbol: s, name: name + what, exchange: tail === 'KRW' ? '빗썸 원화 시세' : '바이낸스 USDT 시세', type: 'CRYPTOCURRENCY', via: '체험판' }); }
   for (const x of Object.values(T)) if (clean(x.name).includes(k) || x.sym.includes(k) || (x.sector && clean(x.sector).includes(k))) out.push({ symbol: x.sym, name: x.name, exchange: '예시 값', type: x.type, via: '체험판' });
   if (!out.length && PAIR.test(k)) out.push({ symbol: k, name: k, exchange: '가상자산', type: 'CRYPTOCURRENCY', via: '체험판' });
-  return { items: out.sort((a, b) => (b.symbol === k) - (a.symbol === k)).slice(0, 12), errors: [], partial: false };
+  const fx = FX.exec(k), ref = !!YIELD[k] || k === 'DX-Y.NYB' || (fx && ECB.has(fx[1] || 'USD') && ECB.has(fx[2]) && (fx[1] || 'USD') !== fx[2]);
+  if (!out.length && (ref || futureOf(k))) out.push({ symbol: k, name: (YIELD[k] || [])[1] || k, exchange: ref ? '공식 기준 자료' : '예시 값', via: '체험판' });
+  const exampleTicker = !!T[k] && ['ETF', 'INDEX', 'FUTURE'].includes(T[k].type);
+  return { items: out.sort((a, b) => (b.symbol === k) - (a.symbol === k)).slice(0, 12), stockMissing: !out.length, exampleTicker, errors: [], partial: false };
 }
 
 const listOf = (market, currency, f) => { const rows = companies(f).map(row).sort((a, b) => b[5] - a[5]); return { market, currency, columns: COLS, rows, total: rows.length, dropped: 0, errors: {}, partial: false, marketStatus: 'CLOSE', source: '지어낸 예시 종목', fetchedAt: Math.floor(now()) }; };
@@ -288,15 +377,15 @@ export const ROUTES = {
   },
   caps(q) { const items = {}, skipped = []; for (const s of (q.symbols || '').split(',').filter(Boolean)) { const x = T[s]; if (x && x.shares && x.place !== 'JP') items[s] = { marketCap: Math.round(lastOf(s).price * x.shares), currency: PLACE[x.place].ccy, from: '예시', kind: x.type === 'ETF' ? 'aum' : 'cap' }; else skipped.push(s); } return { items, errors: {}, skipped, cut: [], source: '지어낸 예시 값', fetchedAt: Math.floor(now()) }; },
   'macro/us': () => file('macro_us'), 'macro/world': () => file('macro_world'), 'macro/growth': () => file('macro_growth'), 'macro/yields': () => file('yields'),
-  status: () => ({ ok: true, userAgent: '웹 체험판(서버 없음)', allowedHosts: ['api.binance.com', 'api.bithumb.com', 'api.frankfurter.dev'], uptimeSec: Math.round(performance.now() / 1000), upstreamCalls: calls, cacheHits: 0, errors: 0, byHost: {}, recent: [], serverTime: Math.floor(now()) }),
+  status: () => ({ ok: true, mode: 'browser', userAgent: '웹 체험판(서버 없음)', allowedHosts: ['api.binance.com', 'api.bithumb.com', 'api.frankfurter.dev'], uptimeSec: Math.round((typeof performance !== 'undefined' ? performance.now() : 0) / 1000), upstreamCalls: diag.calls, cacheHits: diag.hits, errors: diag.errors, byHost: { ...diag.byHost }, recent: diag.recent.slice(), serverTime: Math.floor(now()) }),
 };
-let calls = 0, realFetch = null;
+let realFetch = null;
 export async function answer(path, params) {
   const f = ROUTES[path]; if (!f) return [404, { error: { message: '없는 주소입니다' } }];
   try { return [200, await f(params)]; } catch (e) { return [e.status || 500, { error: { message: e instanceof Fail ? e.message : `체험판 안에서 오류가 났습니다: ${e.message}` } }]; }
 }
 export function install(win) {
-  realFetch = win.fetch.bind(win); const counted = realFetch; realFetch = (u, o) => { if (/^https:\/\/api\./.test(u)) calls++; return counted(u, o); };
+  const counted = win.fetch.bind(win); realFetch = counted;
   win.fetch = async (u, o) => { const s = typeof u === 'string' ? u : u.url; if (!s.startsWith('/api/')) return counted(u, o); const url = new URL(s, 'http://x'), [status, body] = await answer(url.pathname.slice(5), Object.fromEntries(url.searchParams)); return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } }); };
 }
 if (typeof window !== 'undefined' && window.document) install(window);

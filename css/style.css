@@ -375,6 +375,9 @@ details > summary { cursor: pointer; color: var(--text-2); } details[open] > sum
 @media (max-width: 720px) { .tg-facts thead { display: none; } .tg-facts .tbl, .tg-facts tbody, .tg-facts tr, .tg-facts td { display: block; width: auto; text-align: left; border: 0; } .tg-facts tr { border-bottom: 1px solid var(--border); padding: 8px 0; } .tg-facts .tbl td { padding: 2px 0; } .tg-facts .tbl td.r { display: flex; justify-content: space-between; gap: 12px; } .tg-facts .tbl td.r > div { text-align: right; } .tg-facts td:nth-child(3)::before { content: '가운데 값'; color: var(--text-2); } .tg-facts td:nth-child(4)::before { content: '범위'; color: var(--text-2); } .tg-info { min-width: 0; } }
 @media (max-width: 720px) { .tg-axis.many .tg-track span:nth-child(even) { display: none; } .tg-row { grid-template-columns: minmax(0, 1fr) auto; } .tg-name { grid-column: 1; padding-bottom: 0; } .tg-val { grid-column: 2; grid-row: 1; padding-bottom: 0; } .tg-track { grid-column: 1 / -1; min-height: 30px; } .tg-group .tg-name { grid-column: 1 / -1; } .tg-group .tg-track { display: none; } }
 
+/* 시세 출처와 시각을 글로도 구분한다. 상승·하락 색과 혼동하지 않게 가격 자체는 바꾸지 않는다. */
+.quote .q-warn { color: var(--text); font-weight: 600; text-decoration: underline dotted var(--warning); text-underline-offset: 3px; }
+
 /* 웹 체험판 알림 줄 */
 .trial { padding: 6px 14px; background: var(--surface-3); border-bottom: 1px solid var(--border); font-size: 12px; }
 .trial a { font-weight: 600; text-underline-offset: 2px; }
