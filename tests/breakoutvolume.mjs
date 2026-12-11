@@ -1,0 +1,21 @@
+import { breakoutVolume } from '../web/js/lib/breakoutvolume.js';
+let passed = 0;
+function eq(name, value, expected) { if (JSON.stringify(value) !== JSON.stringify(expected)) throw Error(name + ': ' + JSON.stringify(value)); passed++; }
+const make = (n = 100) => ({ c: Array(n).fill(100), v: Array(n).fill(10) });
+const b = make(); b.v[30] = 20; b.c[35] = 125; b.c[45] = 75;
+let r = breakoutVolume(b, [19, 30, 32, 40, 65, 70, 95]);
+eq('2배와 같은 날, 당일은 분모에서 제외', r.early.high, { n: 1, median: .25, tail: null });
+eq('미동반 그룹은 동반을 포함하지 않음', r.early.low, { n: 1, median: -.25, tail: null });
+eq('20일 미충족, 겹침, 검증 경계 횡단', [r.early.missing, r.early.overlap, r.early.immature], [1, 1, 1]);
+eq('검증 첫날 포함, 5봉 뒤 없는 신호 제외', [r.recent.start, r.recent.low.n, r.recent.immature], [70, 1, 1]);
+b.v[25] = 0; eq('과거 거래량 0은 미동반으로 분류하지 않음', breakoutVolume(b, [30]).early.missing, 1);
+eq('거래량 누락', breakoutVolume({ c: b.c }, [30]).early.missing, 1);
+const d = make(200); const ix = Array.from({ length: 10 }, (_, k) => 20 + 6*k);
+ix.forEach((i,k)=>{d.c[i + 5] = 100*(1+k/100);}); r=breakoutVolume(d,ix);
+eq('중앙값, 10분위 선형 보간', [r.early.low.median,r.early.low.tail].map(x=>+x.toFixed(4)), [.045,.009]);
+eq('10건 미만 꼬리 숨김', breakoutVolume(d,ix.slice(0,9)).early.low.tail, null);
+eq('빈 그룹에 0% 표시하지 않음', r.recent.high,{n:0,median:null,tail:null});
+d.c[150]=10000;d.v[160]=1e8;eq('검증 구간 데이터 변경이 과거 집계에 영향 없음', breakoutVolume(d,ix).early,r.early);
+eq('5봉 후 다음 사건은 포함', breakoutVolume(make(),[25,30]).early.low.n,2);
+eq('빈 시계열',breakoutVolume(make(0),[]).recent.end,0);
+(globalThis.print || console.log)(`통과 ${passed}건, 실패 0건`);
