@@ -85,7 +85,7 @@ export default {
       if (scan.busy()) { const p = scan.progress(); mount(status, `${p.done} / ${p.total} 받는 중…`); return; }
       const rows = scan.rows(), bad = scan.failed(), newest = Math.max(...rows.map((r) => r.last || 0));
       const got = rows.some((r) => !r.old) ? `받은 시각 ${hhmm(scan.at())}` : bad.length ? `${hhmm(scan.at())}에 새로 받지 못했습니다${rows.length ? '. 표는 전에 받은 값입니다' : ''}` : '';
-      mount(status, [`${rows.length}개 종목`, got, newest > 0 && isNum(newest) ? `가장 최근 체결 ${fmt.ago(newest)}` : ''].filter(Boolean).join(' · '),
+      mount(status, [`${rows.length}개 종목`, got, newest > 0 && isNum(newest) ? `가장 최근 시세 시각 ${fmt.ago(newest)}` : ''].filter(Boolean).join(' · '),
         bad.length ? h('span', { title: bad.map((f) => `${f.symbol}: ${f.error}`).join('\n') }, ` · 받지 못함 ${bad.length}개(${bad.slice(0, 5).map((f) => f.name || f.symbol).join(', ')}${bad.length > 5 ? ` 밖 ${bad.length - 5}개` : ''})`) : null);
     }
     // 관심 목록이 바뀌었다: 표에서 바로 빼고, 새로 들어온 종목만 따로 받는다

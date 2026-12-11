@@ -100,7 +100,7 @@ export const UNIT_NAME = { GBp: '펜스(100분의 1 파운드)', GBX: '펜스(10
 export async function getBars(symbol, interval = '1d', range = '1y', opts = {}) {
   const j = await apiGet('chart', { symbol, interval, range }, { ttl: isIntraday(interval) ? 20000 : 60000, ...opts });
   const m = j.meta || {};
-  const out = { ...j, tRaw: j.t, gmtoffset: m.gmtoffset || 0, tz: m.exchangeTimezoneName || '', currency: priceUnit(j.symbol || symbol, m), money: majorUnit(m.currency).ccy, name: m.longName || m.shortName || j.symbol, lastTime: m.regularMarketTime || j.t[j.t.length - 1] };
+  const out = { ...j, tRaw: j.t, gmtoffset: m.gmtoffset || 0, tz: m.exchangeTimezoneName || '', currency: priceUnit(j.symbol || symbol, m), money: majorUnit(m.currency).ccy, name: m.longName || m.shortName || j.symbol, lastTime: m.regularMarketTime || m.quoteReceivedAt || j.t[j.t.length - 1] };
   out.live = m.liveTime ? { source: m.liveSource, time: m.liveTime, delayedTime: m.delayedTime || null } : null;
   if (sourceRounded(out.symbol || symbol, out.c)) out.rounded = true;
   out.dstShifted = dstNormalize(out);   // 받은 자료(j)는 여러 곳이 같이 쓰므로 건드리지 않고 새 배열을 넣는다

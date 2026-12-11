@@ -67,7 +67,8 @@ export const GAP_HOLD_TEXT = '시세 제공처가 직전 봉을 아직 채워 �
 // ---------------------------------------------------------------- "뒤늦게" 판정(모의 운용과 조건 알림이 같이 쓴다)
 // 시세가 늦게 오는 정도(초)를 받은 자료로 어림한다: 지금 시각 − 자료에 담긴 마지막 거래 시각. 장이 닫혀 있으면 크게 나오므로 30분에서 자른다.
 export const DELAY_CAP = 1800;
-const marketTime = (bars) => (bars && bars.meta && isNum(bars.meta.regularMarketTime) ? bars.meta.regularMarketTime : NaN);
+// 체결 시각이 없는 공개 코인 캔들은 해당 봉을 조회한 시각까지만 관측된 것으로 본다. 캐시를 읽은 시각은 쓰지 않는다.
+const marketTime = (bars) => { const m = bars && bars.meta; return m && isNum(m.regularMarketTime) ? m.regularMarketTime : m && isNum(m.quoteReceivedAt) ? m.quoteReceivedAt : NaN; };
 export const dataDelay = (bars, nowSec) => {
   const n = bars && bars.t ? bars.t.length : 0, mt = marketTime(bars);
   return Math.min(DELAY_CAP, Math.max(0, nowSec - Math.max(isNum(mt) ? mt : 0, n ? rawT(bars)[n - 1] : 0)));

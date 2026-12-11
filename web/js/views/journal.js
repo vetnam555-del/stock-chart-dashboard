@@ -2,6 +2,7 @@
 // 모두 이 브라우저에만 저장된다. 참고선과 수량은 계산 규칙의 결과일 뿐 권유가 아니다. 셈과 저장 규칙은 lib/journal.js 에 있다.
 import { h, mount, fmt, card, note, warn, table, chg, fill, stat, kv, isNum, select, field, button, segmented, store, toast, download, csv, tag, partialNote, josa } from '../ui/dom.js';
 import { FinChart } from '../ui/chart.js';
+import { quoteStamp } from '../ui/quote.js';
 import { xyPlot } from '../ui/plots.js';
 import { riskLevels, tradeStop } from '../lib/analysis.js';
 import { getBars, getSpark, mapLimit, normalizeSymbol, marketOf, searchSymbols, isKrCode, yahooToKrCode, UNIT_NAME } from '../data/api.js';
@@ -213,7 +214,7 @@ export default {
       let b = null; try { b = await getBars(o.symbol, '1d', '1mo', { ttl: 10000 }); } catch (e) { /* 아래에서 앞서 받은 값을 본다 */ } if (!still()) { if (alive && closeNote.isConnected) mount(closeNote, '청산가와 닫은 날짜를 확인한 뒤 저장을 누르세요.'); return; }
       const old = quotes.get(o.symbol), x = b && openRow(o, { price: b.c[b.c.length - 1], unit: b.currency }).x, y = x || openRow(o, old).x; if (!y) { mount(closeNote, '지금 값을 넣지 못했습니다. 닫은 값을 직접 넣어 주세요.'); return; }
       o.exit = +y.price.toFixed(digitsOf(y.price, unit)); C.exit.input.value = o.exit;
-      mount(closeNote, x ? `청산가에 ${b.live ? '지금 값' : '마지막 체결'}(현지 ${fmt.at(b.lastTime, b.tz).slice(5)})을 넣어 두었습니다.${b.live ? '' : ' 시세는 15~20분 늦을 수 있습니다.'}` : `새 값을 받지 못해 ${clock(old.at)}에 받아 둔 값을 넣었습니다.`, tail);
+      mount(closeNote, x ? `청산가에 ${quoteStamp(b).text} 기준 가격을 넣었습니다.${!b.live && b.meta && b.meta.regularMarketTime && !b.meta.quoteTimeKind ? ' 시세는 15~20분 늦을 수 있습니다.' : ''}` : `새 값을 받지 못해 ${clock(old.at)}에 받아 둔 값을 넣었습니다.`, tail);
     };
     // 적던 것이 있으면 다른 항목을 열기 전에 먼저 저장하거나 그만두게 한다
     const busyForm = () => { if (editing == null || !dirty) return false; toast("적던 항목이 있습니다. 먼저 '저장'이나 '그만두기'를 눌러 주세요"); jump(); return true; };
@@ -314,7 +315,7 @@ export default {
       if (!alive || !lv || !chart || q.symbol !== sym || !q.bars || q.bars.currency !== bars.currency) return; const px = rd(q.price); if (!isNum(px) || (px === rd(lv.price) && q.bars.lastTime === bars.lastTime)) return;
       if (!touched.size && !el.planIn.contains(document.activeElement)) { refill(q.bars); return; }
       if (px === P.entry) { fresh.hidden = true; return; }
-      mount(fresh, h('span', { class: 'muted' }, `새 시세 ${fmt.price(px, unit)} (현지 ${fmt.at(q.bars.lastTime, q.bars.tz).slice(5)} 체결)`), button('이 값으로 다시 채우기', () => { refill(q.bars); if (inp.entry) inp.entry.input.focus(); }, 'xs')); fresh.hidden = false;
+      mount(fresh, h('span', { class: 'muted' }, `새 시세 ${fmt.price(px, unit)} (${quoteStamp(q.bars).text})`), button('이 값으로 다시 채우기', () => { refill(q.bars); if (inp.entry) inp.entry.input.focus(); }, 'xs')); fresh.hidden = false;
     };
     const offQuote = ctx.onQuote(onQuote);
     fill(el.planIn, async () => {

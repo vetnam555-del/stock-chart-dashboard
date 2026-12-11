@@ -1,7 +1,8 @@
 // 앱 뼈대: 종목 찾기, 봉 간격·기간, 테마, 보기 전환. 주소는 #/보기/종목 꼴이다(예: #/chart/NVDA).
 import { h, $, mount, fmt, chg, store, select, segmented, errorBox, loading, toast } from './ui/dom.js';
 import { buildViewNav } from './ui/viewnav.js';
-import { getBars, searchSymbols, getStatus, normalizeSymbol, isKrCode, isPartial, marketOf, marketName, benchmarkFor, UNIT_NAME, liveNote, INTERVALS, RANGES, DEFAULT_RANGE, RANGE_LABEL, DEFAULT_WATCH } from './data/api.js';
+import { quoteStamp } from './ui/quote.js';
+import { getBars, searchSymbols, getStatus, normalizeSymbol, isKrCode, isPartial, marketOf, marketName, benchmarkFor, UNIT_NAME, INTERVALS, RANGES, DEFAULT_RANGE, RANGE_LABEL, DEFAULT_WATCH } from './data/api.js';
 
 export const VIEWS = [
   ['overview', '한눈에'], ['chart', '차트'], ['verdict', '종합 판단'], ['scanner', '브리핑·스캐너'], ['heatmap', '히트맵'], null,
@@ -74,7 +75,7 @@ const announce = (text) => { const el = $('#live'); clearTimeout(sayTimer); moun
 // (60초마다 물으면 한 번씩 헛물어 값이 2분 넘게 늦었다).
 const QUOTE_MS = 61000;
 // 새 값을 받지 못했을 때는 15초 뒤에 다시 묻는다(잠에서 깬 직후에는 연결이 아직 살아나지 않은 때가 있다)
-const RETRY_MS = 15000, OLD_TRADE = 180 * 86400;
+const RETRY_MS = 15000;
 let quote = null, quoteTimer = null, quoteDue = Infinity, lastGood = null, quoteText = '', missing = null;   // missing: 시세를 한 번도 받지 못한 지금 종목 { symbol, status, text }
 
 // 아직 보지 않은 것의 수: 조건 알림(unread)과 전략 모의 운용의 체결(unreadPaper)
@@ -88,15 +89,16 @@ const starButton = (sym) => h('button', { class: 'btn xs ghost', type: 'button',
 
 // 오래 거래되지 않은 종목은 해까지 적는다('03-21 15:30'만 적으면 올해로 읽힌다)
 // 장중 한국 종목의 지금 값에 붙은 때는 네이버가 값을 새로 찍은 때다. 거래가 드문 종목은 마지막 체결이 그보다 한참 앞일 수 있어 '체결'이라고 하지 않는다
-const ageText = (b) => `${b.live ? '시세 시각' : '마지막 체결'} ${Date.now() / 1000 - b.lastTime > OLD_TRADE ? fmt.date(b.lastTime, b.gmtoffset) : fmt.dt(b.lastTime, b.gmtoffset)} · ${fmt.ago(b.lastTime)}`;
+const ageText = (stamp) => stamp.at ? `${stamp.text} · ${fmt.ago(stamp.at)}` : stamp.text;
 // failed: 이번에는 새로 받지 못한 까닭. 앞서 받은 값은 지우지 않고 그 사실을 옆에 적는다
 function paintQuote(failed = null) {
   const b = quote, sym = state.symbol, n = b.c.length, px = b.c[n - 1], prev = n > 1 ? b.c[n - 2] : NaN, hadStar = document.activeElement && document.activeElement.id === 'star';
+  const stamp = quoteStamp(b), pair = (b.meta || {}).marketPair;
   quoteText = `${state.name} ${fmt.price(px, b.currency)}`;
-  mount($('#quote'), h('span', { class: 'q-name', title: b.name }, state.name), h('span', { class: 'q-sym' }, `${sym} · ${marketName(sym)}${state.exchange ? ` · ${state.exchange}` : ''}`),
+  mount($('#quote'), h('span', { class: 'q-name', title: b.name }, state.name), h('span', { class: 'q-sym', title: pair ? `대시보드 기호: ${sym}` : null }, pair ? `${state.exchange} ${pair} · ${marketName(sym)}` : `${sym} · ${marketName(sym)}${state.exchange ? ` · ${state.exchange}` : ''}`),
     h('span', { class: 'q-px' }, fmt.price(px, b.currency), ' ', h('span', { class: 'q-sym', title: UNIT_NAME[b.currency] || null }, b.currency)), chg(px / prev - 1),
     b.gapBeforeLast ? h('span', { class: 'q-time', title: '직전 거래일의 값이 아직 오지 않아 그 전 거래일 종가와 견줬습니다' }, '이틀 치 등락') : null,
-    h('span', { class: 'q-time', id: 'q-age', title: (liveNote(b) || {}).title || '시세 제공처가 알려 준 마지막 체결 시각(거래소 현지 시각)' }, ageText(b)),
+    h('span', { class: 'q-time', id: 'q-age', title: stamp.title }, ageText(stamp)),
     failed ? h('span', { class: 'q-time', title: failed.message }, '· 새 시세를 받지 못해 앞서 받은 값입니다') : null, starButton(sym));
   if (hadStar) $('#star').focus();
   drawTitle();
@@ -138,7 +140,7 @@ function tick() { if (document.visibilityState !== 'visible') return; if (missin
 // 'N분 전'은 그린 때 굳은 글이라 5초마다 글자만 고친다(요청은 보내지 않는다). 잠들었던 컴퓨터에서는 타이머가 그만큼 늦어지므로, 물을 때가 지났는지도 시계로 함께 본다
 function ageTick() {
   if (document.visibilityState !== 'visible') return;
-  const el = $('#q-age'); if (el && quote && quote.askedFor === state.symbol) { const text = ageText(quote); if (el.textContent !== text) mount(el, text); }
+  const el = $('#q-age'); if (el && quote && quote.askedFor === state.symbol) { const text = ageText(quoteStamp(quote)); if (el.textContent !== text) mount(el, text); }
   if (Date.now() >= quoteDue) tick();
 }
 
