@@ -59,6 +59,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .nav a { display: block; padding: 7px 10px; border-radius: 6px; text-decoration: none; color: var(--text-2); white-space: nowrap; }
 .nav a:hover { background: var(--surface-2); color: var(--text); }
 .nav a.on { background: var(--surface-3); color: var(--text); font-weight: 600; }
+.nav-extra { display: contents; } .nav-more { display: none; }
 .nav .nav-sep { height: 1px; background: var(--border); margin: 6px 4px; }
 .nav .nav-badge { position: relative; display: inline-block; min-width: 16px; margin-left: 6px; padding: 0 5px; border-radius: 8px; background: var(--accent); color: #fff; font-size: 11px; font-weight: 600; line-height: 16px; text-align: center; vertical-align: 1px; }
 .nav .nav-badge.new { background: var(--text); color: var(--bg); }
@@ -70,7 +71,14 @@ main:focus, .view-h h2:focus { outline: none; }   /* 보기를 옮길 때 초점
 @media (max-width: 860px) {
   html, body { height: auto; } body { display: block; }
   .top { position: static; } .shell { display: block; } main { overflow: visible; }
-  .nav { position: sticky; top: 0; z-index: 20; width: auto; flex-direction: row; flex-wrap: nowrap; overflow-x: auto; border-right: 0; border-bottom: 1px solid var(--border); padding: 6px; } .nav .nav-sep { flex: 0 0 1px; height: auto; margin: 4px 2px; }
+  .nav { position: sticky; top: 0; z-index: 20; width: auto; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 2px; overflow: visible; border-right: 0; border-bottom: 1px solid var(--border); padding: 3px 6px; }
+  .nav > a, .nav-more { display: flex; align-items: center; justify-content: center; min-height: 44px; min-width: 0; padding: 4px; font: inherit; }
+  .nav-more { color: var(--text-2); background: transparent; border: 0; border-radius: 6px; cursor: pointer; }
+  .nav-more::after { content: ''; width: 6px; height: 6px; margin: -3px 0 0 6px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
+  .nav-more[aria-expanded="true"]::after { transform: rotate(225deg); margin-top: 3px; }
+  .nav-more:is([data-current="true"], [aria-expanded="true"]) { color: var(--text); background: var(--surface-3); font-weight: 600; }
+  .nav-extra { display: none; } .nav[data-expanded="true"] .nav-extra { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-column: 1 / -1; max-height: min(56vh, 24rem); overflow-y: auto; overscroll-behavior: contain; border-top: 1px solid var(--border); padding: 5px 0; }
+  .nav-extra a { min-height: 44px; padding: 9px 10px; white-space: normal; align-content: center; } .nav .nav-sep { display: none; }
 }
 
 /* 공통 조각 */
@@ -150,6 +158,13 @@ select.inp { padding-right: 4px; } textarea.inp { width: 100%; resize: vertical;
 .fc-it { white-space: nowrap; display: inline-flex; align-items: center; gap: 4px; } .fc-it b { color: var(--text); font-weight: 500; font-variant-numeric: tabular-nums; } .fc-it.ttl { color: var(--text); font-weight: 600; }
 .chart-box { height: clamp(420px, calc(100vh - 310px), 860px); }
 .mini-chart { height: 250px; }
+.overview-evidence > summary { cursor: pointer; font-weight: 600; }
+.overview-evidence[open] > .ev { margin-top: 6px; }
+@media (max-width: 720px) {
+  .overview-help { display: none; }
+  main[data-view="overview"] .mini-chart { height: clamp(175px, 25vh, 225px); }
+  .overview-evidence > summary { min-height: 40px; align-content: center; }
+}
 
 /* 일반 그림 */
 .plot { min-width: 0; } .plot-legend { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; min-height: 22px; margin-bottom: 2px; }

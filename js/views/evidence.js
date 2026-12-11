@@ -3,6 +3,7 @@ import { h, fill, fmt, isNum, josa, tag, button } from '../ui/dom.js';
 import { getBars, getNews, getKrSummary, newsQuery, marketOf, isKrListed, isPartial, benchmarkNotes } from '../data/api.js';
 import { sma } from '../lib/indicators.js';
 import { technicalLens, fundamentalLens, newsLens, macroLens, debate, investorChecklists, tidyNewsQuery, recentNewsQuery, cutBars, riskLens, lostLens, macroUnfit, missingDays, yearPair, yearBeta, riskSpan, betaSpan } from '../lib/analysis.js';
+import { scopeEvidence } from '../lib/evidencescope.js';
 import { correlation } from '../lib/stats.js';
 import { lastClosedIndex } from '../lib/alerts.js';
 import { loadCore, loadValuation, once, settle, stopText } from './common.js';
@@ -33,24 +34,25 @@ export function loadEvidence(ctx) {
     const now = Date.now() / 1000, closed = (b) => cutBars(b, lastClosedIndex(b, '1d', now) + 1), dayOf = (b) => (b.t.length ? fmt.date(b.t[b.t.length - 1], b.gmtoffset) : '');
     const fin = closed(bars), live = { open: fin.c.length < n, t: fin.t[fin.t.length - 1], close: fin.c[fin.c.length - 1], now: bars.c[n - 1], missing: missingDays(bars) };
     const risk = live.open && fin.c.length > 1 ? finishedRisk(v, fin, benchBars ? closed(benchBars) : null) : v.risk;
-    const tech = technicalLens(fin); lenses.push(tech);
+    const tech = technicalLens(fin); if (bars.evidenceKind) tech.evidenceKind = bars.evidenceKind; lenses.push(tech);
     // 받지 못한 관점도 빈 자리로 넣어 전체 수에 세게 한다(남은 것만으로 '자료 충실도 100%'가 되지 않게)
-    let fundLens = null; if (F) { fundLens = fundamentalLens(F.ratios, F.pio, { financial: F.cashFit, fund: F.fund, fx: F.fx || null }); fundLens.checked = checkedBy(F); lenses.push(fundLens); if (F.fund.partial) errors['재무제표 일부 항목'] = '출처가 답하지 않은 항목이 있음'; } else if (!noStatements) lenses.push(lostLens('fund', errors.fund));
+    let fundLens = null; if (F) { fundLens = fundamentalLens(F.ratios, F.pio, { financial: F.cashFit, fund: F.fund, fx: F.fx || null }); fundLens.checked = checkedBy(F); if (bars.evidenceKind) fundLens.evidenceKind = F.fund.evidenceKind || 'unknown'; lenses.push(fundLens); if (F.fund.partial) errors['재무제표 일부 항목'] = '출처가 답하지 않은 항목이 있음'; } else if (!noStatements) lenses.push(lostLens('fund', errors.fund));
     // 거시도 끝난 봉까지만 쓰고, 지수마다 마지막 종가 날짜를 함께 넘긴다(시장마다 끝나는 때가 달라 날짜가 다를 수 있다)
-    const m = { fxName, localName: bench.name, at: {}, failed: [], same: [], unfit: macroUnfit(symbol, mk, { type: meta.instrumentType, names: [meta.longName, meta.shortName, ctx.nameOf(symbol)] }) }, put = (key, b) => { const f = closed(b); m[key] = f.c; m.at[key] = dayOf(f); if ((key === 'spx' || key === 'local') && moveAlike(fin, f)) m.same.push(key); return f; };
+    const m = { fxName, localName: bench.name, at: {}, sources: {}, failed: [], same: [], unfit: macroUnfit(symbol, mk, { type: meta.instrumentType, names: [meta.longName, meta.shortName, ctx.nameOf(symbol)] }) }, put = (key, b) => { const f = closed(b); m[key] = f.c; m.at[key] = dayOf(f); if (b.evidenceKind) m.sources[key] = { evidenceKind: b.evidenceKind, src: b.source }; if ((key === 'spx' || key === 'local') && moveAlike(fin, f)) m.same.push(key); return f; };
     for (const [key, name, r] of [['vix', 'vix', vixR], ['spx', 'S&P 500(예시)', spxR], ['tnx', '미국 10년 금리', tnxR], ['fx', fxName, fxR]]) if (r.ok && r.value.c.length) put(key, r.value); else { errors[name] = r.error || '값이 비어 있음'; m.failed.push(key); }
     if (errors.bench && bench.symbol !== '^GSPC') m.failed.push('local');
-    const bf = benchBars ? (bench.symbol === '^GSPC' ? closed(benchBars) : put('local', benchBars)) : null, b200 = bf ? sma(bf.c, 200)[bf.c.length - 1] : NaN, marketUp = isNum(b200) ? bf.c[bf.c.length - 1] > b200 : null;
-    const macro = macroLens(m); if (macro.items.length && !stop) lenses.push(macro);   // 오래 멈춘 종목에는 오늘의 시장 분위기를 붙이지 않는다
+    const bf = benchBars ? (bench.symbol === '^GSPC' ? closed(benchBars) : put('local', benchBars)) : null, b200 = bf ? sma(bf.c, 200)[bf.c.length - 1] : NaN, marketUp = isNum(b200) && !(bars.evidenceKind === 'observed' && bf.evidenceKind !== 'observed') ? bf.c[bf.c.length - 1] > b200 : null;
+    const macro = macroLens(m); if (bars.evidenceKind) macro.source = [...new Set(macro.items.map(it => it.src).filter(Boolean))].join(', '); if (macro.items.length && !stop) lenses.push(macro);   // 오래 멈춘 종목에는 오늘의 시장 분위기를 붙이지 않는다
     for (const [L, view, label] of [[tech, 'chart', '차트에서 보기'], [fundLens, 'valuation', '가치평가에서 보기'], [macro, 'macro', '거시 지표에서 보기']]) if (L) for (const it of L.items) it.link = { href: `#/${view}/${encodeURIComponent(symbol)}`, label };
     const dcfInfo = v.dcfInfo, checklists = investorChecklists({ ratios: F ? F.ratios : null, fund: F ? F.fund : null, bars: fin, price: bars.c[n - 1], dcfPerShare: dcfInfo && dcfInfo.result && !dcfInfo.result.error ? dcfInfo.result.perShare : NaN, dcfJump: dcfInfo && dcfInfo.jump, marketUp, financial: F ? F.cashFit : null, pref: !!(F && F.pref) });
-    return { ...v, risk, live, noStatements, tech, fundLens, newsLens: null, newsWait: !stop, macro, checklists, lenses, debate: debate(lenses, { stale: !!stop }), errors, retry: v.failed || m.failed.length > 0, news: null, newsQuery: null };
+    return { ...v, risk, live, noStatements, tech, fundLens, newsLens: null, newsWait: !stop && !bars.evidenceKind, newsUnavailable: !!bars.evidenceKind, macro, checklists, ...scopeEvidence(lenses, bars.evidenceKind, !!stop), errors, retry: v.failed || m.failed.length > 0, news: null, newsQuery: null };
   }, (a) => !a.retry, valP);
 }
 // 4) + 뉴스 → 집계 전체. 오래 멈춘 종목은 뉴스를 찾지 않는다(그 이름의 요즘 기사가 이 값의 근거가 되지 않는다).
 export function loadAnalysis(ctx) {
   const symbol = ctx.state.symbol, baseP = loadEvidence(ctx);
   return once(`analysis:${symbol}`, 60000, async () => {
+    const core = await loadCore(ctx); if (core.stop || core.bars.evidenceKind) return baseP; // 체험판은 뉴스 미제공: 자료 누락이나 재시도 대상으로 세지 않는다.
     const nameP = newsName(ctx, symbol).then(async (name) => { const nq = tidyNewsQuery(newsQuery(symbol, name)); return { nq, r: await settle(getNews(recentNewsQuery(nq.q), nq.lang)) }; }), base = await baseP; if (base.stop) return base;
     const { nq, r } = await nameP, errors = { ...base.errors }, L = r.ok ? newsLens(r.value.items) : lostLens('news', r.error), at = base.lenses.indexOf(base.macro), lenses = [...base.lenses]; if (!r.ok) errors.news = r.error;
     lenses.splice(at < 0 ? lenses.length : at, 0, L);
@@ -116,3 +118,18 @@ export function evidenceRow(it) {
 const sourceLine = (it) => h('span', { class: 'ev-n ev-s' }, h('span', null, `출처: ${it.src}`), it.asOf ? h('span', null, `기준: ${it.asOf}`) : null, it.how ? h('span', null, `계산: ${it.how}`) : null, it.link ? h('a', { href: it.link.href }, `${it.link.label} →`) : null);
 // 관점 하나의 꼬리표. 집계(debate.byLens)와 관점 자체(lenses) 어느 쪽을 주어도 된다. 점수가 없을 때 '자료가 없는 것', '받지 못한 것', '있지만 판단하지 않은 것'을 가려 적는다.
 export const lensTag = (L) => tag(`${L.name} ${isNum(L.score) ? (L.score > 0 ? '+' : '') + L.score.toFixed(2) : L.items.some((i) => i.why === 'skip') ? '판단 안 함' : L.items.some((i) => i.why === 'fail') ? '받지 못함' : '자료 없음'}`, !isNum(L.score) ? 0 : L.score > 0.15 ? 1 : L.score < -0.15 ? -1 : 0, `${[L.source, L.asOf].filter(Boolean).join(' · ')} · 근거 ${L.items.filter((i) => i.dir !== null).length}개(전체 ${L.items.length}개 중)`);
+
+// 같은 출처 범위를 화면, 복사한 요약과 텍스트 파일에서 명시한다. 확인한 수에는 중립 근거도 포함된다.
+export function scoreScopeText(a) {
+  const s = a.scope; if (!s) return null;
+  if (s.mode === 'example') return '예시 종목의 체험용 점수입니다. 실제 시장을 판단하는 점수가 아닙니다.';
+  if (s.mode !== 'observed') return '시세의 출처를 확인하지 못해 점수를 내지 않았습니다.';
+  return `실제 자료로 확인한 근거 ${a.debate.known}개 · 예시 ${s.examples.length}개 제외${s.unknown ? ` · 출처 미확인 ${s.unknown}개 제외` : ''}`;
+}
+
+export function exampleComparison(a) {
+  const s = a.scope, d = s && s.combined; if (!d) return null;
+  return h('details', { class: 'example-comparison' }, h('summary', null, '예시 포함 결과 보기'),
+    h('p', null, `체험용 비교: ${d.verdict}${isNum(d.bullShare) ? ` · 강세 ${fmt.pct(d.bullShare, 0)} / 약세 ${fmt.pct(1 - d.bullShare, 0)}` : ''}. 이 결과는 실제 점수에 반영되지 않습니다.`),
+    h('div', { class: 'ev' }, s.examples.map(evidenceRow)));
+}

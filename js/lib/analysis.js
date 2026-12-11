@@ -107,7 +107,7 @@ function capGroup(list, cap, group, note) {
 // 봉이 충분할 때 늘 나오는 기술 항목의 이름(최근 신호와 캔들 모양은 있을 때만 나온다)
 export const FIXED_TECH = ['종가와 20일 이동평균', '종가와 60일 이동평균', '종가와 120일 이동평균', '종가와 200일 이동평균', '이동평균 배열(20·60·120)', '200일선 기울기(20봉 전 대비)', 'MACD와 시그널', 'RSI(14)', 'ADX(14)와 방향지수', '볼린저 밴드 안 위치(%B)', '슈퍼트렌드(10, 3)', '일목균형표 구름과 종가', 'OBV와 20일 평균', '1년 고저 범위 안 위치', '거래량(20일 평균 대비)'];
 export function technicalLens(b) {
-  const { o, h, l, c, v } = b, n = c.length, px = c[n - 1], items = [], trend = [], name = '기술 지표', source = '시세(체험판 자료)';
+  const { o, h, l, c, v } = b, n = c.length, px = c[n - 1], items = [], trend = [], name = '기술 지표', source = (b.evidenceKind && b.source) || '시세(체험판 자료)';
   // 갓 상장해 봉이 모자라면 빈 목록이 아니라 '계산 안 함' 항목으로 둔다. 빼 버리면 남은 뉴스·거시 몇 줄만으로 자료 충실도가 높게 나온다.
   if (n < 30) return { items: FIXED_TECH.map((label) => cite(item(label, '자료 부족', null, 1, `봉 ${n}개뿐이라 계산 안 함(30개부터)`), { src: source, asOf: n && barWhen(b, n - 1) ? `${barWhen(b, n - 1)} 종가까지` : '', how: '봉이 모자라 계산하지 않음' })), score: NaN, name, source, asOf: n && barWhen(b, n - 1) ? `${barWhen(b, n - 1)} 종가까지` : '', trendGroup: { n: 0, nIndicators: 0, nSignals: 0, weight: 0, rawWeight: 0 } };
   const dg = Math.abs(px) >= 10000 ? 0 : Math.abs(px) >= 1 ? 2 : 6, pr = (x) => num(x, dg);   // 값의 크기에 맞춘 자릿수(원화 종목에 소수점 아래를 적지 않는다)
@@ -489,7 +489,7 @@ export function macroUnfit(symbol, market, { type = '', names = [] } = {}) {
 export function macroLens(m) {
   const twin = (key) => ((m.same || []).includes(key) ? '이 종목과 거의 똑같이 움직이는 지수라 기술 지표에서 이미 셈' : '');
   const off = (key, it) => { const why = m.unfit || twin(key); return why && it.dir !== null ? { ...it, dir: null, why: 'skip', note: why } : it; };
-  const items = [], at = m.at || {}, put = (key, what, it) => items.push(cite(off(key, it), { src: `${what} 시세(체험판 자료)`, asOf: at[key] ? `${at[key]} 종가` : '', showAsOf: true, how: `일봉 종가 ${m[key].length}개로 이 대시보드가 직접 계산` })), L = (a, k = 1) => (a && a.length >= k ? a[a.length - k] : NaN);
+  const items = [], at = m.at || {}, put = (key, what, it) => items.push(cite(off(key, it), { ...(m.sources && m.sources[key]), src: (m.sources && m.sources[key] && m.sources[key].src) || `${what} 시세(체험판 자료)`, asOf: at[key] ? `${at[key]} 종가` : '', showAsOf: true, how: `일봉 종가 ${m[key].length}개로 이 대시보드가 직접 계산` })), L = (a, k = 1) => (a && a.length >= k ? a[a.length - k] : NaN);
   if (m.vix) {
     const v = L(m.vix), pr = m.vix.filter((x) => x < v).length / m.vix.length;
     put('vix', 'VIX 지수', item('VIX(예시)', `${num(v, 1)} (1년 중 이보다 낮았던 날 ${pct(pr, 0)})`, !isNum(v) ? null : v < 15 ? 1 : v > 25 ? -1 : 0, 1.5, '15 미만이면 위험 선호, 25 넘으면 위험 회피'));

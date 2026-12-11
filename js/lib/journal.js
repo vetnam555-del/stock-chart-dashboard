@@ -14,7 +14,7 @@ export function guessCcy(symbol) {
   if (isKrCode(symbol)) return 'KRW';   // 꼬리(.KS·.KQ) 없이 적은 한국 종목 코드. 미국 기호로 보면 원화 값이 달러가 된다
   const s = String(symbol || '').toUpperCase(), m = marketOf(s), fixed = { KR: 'KRW', JP: 'JPY', HK: 'HKD', CN: 'CNY', TW: 'TWD', US: 'USD', FUT: 'USD' }[m];
   if (fixed) return fixed;
-  if (m === 'CRYPTO') { const q = /-([A-Z]+)$/.exec(s)[1]; return q === 'USDT' || q === 'USDC' ? 'USD' : q; }   // 1달러에 맞춘 코인은 달러로 본다
+  if (m === 'CRYPTO') { const q = /-([A-Z]+)$/.exec(s)[1]; return q === 'USD' ? 'USDT' : q; }   // 웹판의 -USD 기호는 바이낸스의 USDT 거래쌍이다
   if (m === 'FX' || m === 'INDEX') return priceUnit(s);
   return TAIL_CCY[(/\.([A-Z]{1,4})$/.exec(s) || [])[1]] || '';
 }
