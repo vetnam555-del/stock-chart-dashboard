@@ -11,6 +11,7 @@ class Ev { constructor(type, o = {}) { Object.assign(this, { type, button: 0 }, 
 class El {
   constructor(tag) { this.tagName = String(tag).toUpperCase(); this.childNodes = []; this.parentNode = null; this.attrs = {}; this.style = { setProperty() {} }; this.dataset = {}; this.on = {}; this.value = ''; this.scrollTop = 0; this.scrollLeft = 0; this.className = ''; this.hidden = false; }
   append(...k) { for (const x of k) { x.parentNode = this; this.childNodes.push(x); } }
+  insertBefore(node, before) { if (node.parentNode) node.parentNode.removeChild(node); const i = this.childNodes.indexOf(before); this.childNodes.splice(i < 0 ? this.childNodes.length : i, 0, node); node.parentNode = this; }
   get children() { return this.childNodes.filter((x) => x.tagName !== '#TEXT'); }
   get firstChild() { return this.childNodes[0] || null; } removeChild(x) { this.childNodes = this.childNodes.filter((y) => y !== x); } remove() { if (this.parentNode) this.parentNode.removeChild(this); }
   setAttribute(k, v) { this.attrs[k] = String(v); if (k === 'id') { this.id = v; byId[v] = this; } } getAttribute(k) { return this.attrs[k] == null ? null : this.attrs[k]; } removeAttribute(k) { delete this.attrs[k]; }
@@ -155,8 +156,14 @@ const app = async () => {
   menuButton.dispatchEvent(new Ev('click')); location.hash = '#/export/AAPL'; await flush(60); eq('다른 보기로 가면 메뉴를 닫고 현재 보기 이름을 알림', [nav.dataset.expanded, menuButton.getAttribute('aria-label')], ['false', '전체 보기, 현재 AI 내보내기']);
   await advance(10); check('봉 간격의 이름은 붙여 씀', /일봉/.test(main.textContent) && !/[일주월분] 봉/.test(main.textContent), main.textContent.slice(0, 300));
   check('내보낼 글에 조사를 잘못 붙이지 않음', main.textContent.includes('제가 보는 종목은 애플(AAPL)이고,'));
-  // 한눈에: 호가 답이 늦으면 다음 차례를 건너뛴다
-  every.length = 0; location.hash = '#/overview/AAPL'; await flush(120); const poll = every.find((x) => x.ms === 3000); poll.f(); poll.f(); await flush(); const held = books.length; books[0](); await flush(); poll.f(); await flush(); eq('답을 기다리는 동안 호가를 또 묻지 않고, 답이 오면 다시 물음', [held, books.length], [1, 2]);
+  // 한눈에의 눈에 보이는 순서와 DOM 순서가 함께 바뀌고 새 차트를 만들지 않는다.
+  const media = new El('media'); media.matches = true; globalThis.matchMedia = () => media;
+  every.length = 0; location.hash = '#/overview/AAPL'; await flush(120);
+  const leadHeading = () => main.all((x) => x.tagName === 'H3')[0]; const mobileLead = leadHeading();
+  eq('모바일 한눈에에서 가격을 맨 먼저 읽음', mobileLead.textContent, '가격');
+  media.matches = false; media.dispatchEvent(new Ev('change')); eq('넓은 한눈에의 첫 카드는 근거', leadHeading().textContent, '강세·약세 근거');
+  media.matches = true; media.dispatchEvent(new Ev('change')); check('화면 폭을 되돌려도 같은 가격 카드', leadHeading() === mobileLead);
+  const poll = every.find((x) => x.ms === 3000); poll.f(); poll.f(); await flush(); const held = books.length; books[0](); await flush(); poll.f(); await flush(); eq('답을 기다리는 동안 호가를 또 묻지 않고, 답이 오면 다시 물음', [held, books.length], [1, 2]);
   location.hash = '#/guide/NVDA/mydata'; await flush(60); await advance(10);
   // 한 달 넘게 내려받지 않았으면 아래쪽 줄에 한 마디. 내려받으면 사라진다
   saved.set('sd:backup', JSON.stringify({ since: clock - 40 * 86400000 })); dispatchEvent(new Ev('sd:backup')); await flush(60);
