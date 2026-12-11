@@ -12,6 +12,7 @@ if (context) {
   else {
     // URL의 이름은 참고용으로만 표시한다. 가격·추이를 불러오거나 종목 식별 기준으로 사용하지 않는다.
     text('selection-title', `${context.name ? context.name + ' · ' : ''}${context.symbol} · ${context.market === 'KR' ? '한국' : '미국'} 주식`);
+    const back=document.querySelector('a.back');if(back){back.href='./#/backtest/'+encodeURIComponent(context.market==='US'&&context.exchange?context.exchange+':'+context.symbol.replace('-','.'):context.symbol);back.textContent='선택한 종목으로 돌아가기';}
     text('selection-note', '선택한 종목의 통화와 거래소 시간대를 채웠습니다. 종목코드 열이 있으면 입력 자료와 대조합니다. 가격은 직접 제공한 자료만 씁니다.');
     text('confirm-label', `사용 권한이 있는 ${context.symbol} 일봉이며, 통화와 가격 기준을 확인했습니다.`);
     for (const [id, val] of [['currency', context.currency], ['zone', context.zone]]) {

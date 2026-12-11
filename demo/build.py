@@ -105,5 +105,14 @@ assert not LINE, LINE.keys()
 sub("js/ui/dom.js", [("export const errorBox = (err, retry) => h(", "export const errorBox = (err, retry) => /웹 체험판에 넣지 않았습니다/.test(String((err && err.message) || err)) ? note(String((err && err.message) || err)) : h(")])
 sub("js/views/guide.js", [("card('지금 서버 상태', statusBox)", "card('이 탭의 자료 연결 상태', statusBox)"), ("const lines = (list) =>", "const TRIAL = '지금 보시는 것은 웹 체험판입니다. 아래 안내는 내려받아 쓰는 판을 기준으로 적은 것이라, 실제 주식 시세·뉴스·공시·경제 일정처럼 체험판에 없는 기능도 나옵니다. 체험판의 가상자산 시세는 바이낸스와 빗썸, 환율은 유럽중앙은행 기준환율, 금리와 경제 통계는 함께 저장한 공식 통계입니다. 항목마다 자료 기준일을 확인하세요.';\nconst lines = (list) =>"),
     ("'쓰는 법, 용어 풀이, 내 자료, 자료의 출처와 한계')),", "'쓰는 법, 용어 풀이, 내 자료, 자료의 출처와 한계')), note(TRIAL),")])
+# 주식 첫 화면은 실명 종목만 받는다. 기존 가상자산/예시 앱과 저장 키는 그대로 유지한다.
+sub("index.html", [('<b>웹 체험판</b>', '<b>가상자산·예시 작업 공간</b>')])
+sub("js/app.js", [("가상자산(비트코인, ETH …)과 예시 종목(예시전자, 예시반도체 …)만 열 수 있습니다. 실제 주식은 내려받아 쓰는 판에서 볼 수 있습니다.", "여기는 가상자산·예시 작업 공간입니다. 실제 주식은 주식 검색 화면에서 엽니다."), ("웹 체험판에 이 종목의 실제 시세가 없습니다.", "가상자산·예시 화면에는 이 종목의 실제 시세가 없습니다."), ("const pick = (it) => { const view = target;", "const pick = (it) => { if (it.desk) { location.assign(stockEntryHref(it.symbol, target || 'chart')); return; } const view = target;")])
+# 순수 검색 함수만 공유한다. 가격 API나 지표는 두 작업 공간 간에 연결하지 않는다.
+os.replace(os.path.join(OUT, "index.html"), os.path.join(OUT, "workspace.html"))
+for origin, dest in [("equity-desk.html", "index.html"), ("equity-desk.html", "stocks.html"), ("market-widget.html", "market-widget.html"), ("equity-personal.html", "personal.html")]:
+    shutil.copyfile(os.path.join(HERE, origin),os.path.join(OUT, dest))
+for file in ("equity-catalog.js", "equity-desk.js", "equity-routes.js", "equity-desk.css", "market-widget.js", "market-widget.css", "equity-personal.js", "equity-personal.css", "equity-provider-kr.js"):
+    shutil.copyfile(os.path.join(HERE, file),os.path.join(OUT, "demo", file))
 open(os.path.join(OUT, ".nojekyll"), "w").close()
 print("만듦:", OUT)

@@ -1,5 +1,5 @@
 // 개인 분석 전용 페이지. 가격과 키를 저장하지 않으며 제3자 위젯/스크립트와 DOM을 공유하지 않는다.
-const ENABLE_US = false; // 공급처 이용권·직접 호출·공식 도메인(CSP) 확인 후에만 켠다.
+const ENABLE_US = false; // 미국 원시 시세는 공개 사이트용 공급 조건이 확인되지 않아 지원하지 않는다.
 const MARKETS = {
   KR: { zone:'Asia/Seoul', currency:'KRW', source:'금융위원회 주식시세정보 (원천: 한국거래소)', info:'금융위원회 시세는 영업일 하루 뒤 오후 1시 이후 갱신됩니다. 금요일 시세는 보통 다음 월요일 오후부터 제공됩니다. 공공데이터포털에서 이 API 활용 승인을 받은 본인의 키가 필요합니다. 공공누리 제4유형이며, 비영리 이용도 제3자 무단 제공·재배포는 허용되지 않습니다.', url:'https://www.data.go.kr/data/15094808/openapi.do' },
   US: { zone:'America/New_York', currency:'USD', source:'', info:'', url:'' },
@@ -110,7 +110,8 @@ async function init(){
     const mine=version,ctrl=new AbortController();active=ctrl;by('get').disabled=true;txt('status','선택한 종목의 일봉을 공급처에 요청하는 중입니다.');
     const timer=setTimeout(()=>ctrl.abort(),30000);
     try{
-      const provider=equity.market==='KR'?(await import('./equity-provider-kr.js')).fetchKrDaily:(await import('./equity-provider-us.js')).fetchUsDaily;
+      if(equity.market!=='KR')throw new StudyError('미국 주식은 이 화면에서 시세를 조회하지 않습니다. 내 일봉 파일·표를 이용하세요.');
+      const provider=(await import('./equity-provider-kr.js')).fetchKrDaily;
       if(mine!==version)return;if(ctrl.signal.aborted)throw new Error('timeout');
       const stamp=Date.now(),request=provider({equity,key,signal:ctrl.signal,now:new Date(stamp)});key='';
       const data=await request;if(mine!==version)return;if(ctrl.signal.aborted)throw new Error('timeout');
@@ -120,9 +121,9 @@ async function init(){
     finally{key='';clearTimeout(timer);if(mine===version){active=null;by('api-key').value='';by('get').disabled=false;}}
   });
   try{
-    const cat=await import('./equity-catalog.js');equity=requestedEquity(location.search,cat.resolveEquity);
+    const cat=await import('./equity-routes.js');equity=requestedEquity(location.search,cat.deskEquity);
     if(!equity){txt('heading','분석할 종목을 선택하세요');blocked('대시보드에서 확인된 국내·미국 종목을 선택한 뒤 개인 일봉 분석을 여세요.');return;}
-    txt('heading',`${equity.name} (${equity.symbol})`);document.title=`${equity.name} 개인 일봉 분석 | 주식 차트 분석 대시보드`;
+    txt('heading',equity.unverified?`${equity.symbol} (직접 입력, 상장 미확인)`:`${equity.name} (${equity.symbol})`);document.title=`${equity.name} 개인 일봉 분석 | 주식 차트 분석 대시보드`;
     const links=personalLinks(equity);by('back').href=links.back;by('csv').href=links.csv;
     const opts=MARKETS[equity.market];if(equity.market==='US' && (!ENABLE_US||!opts.source||!opts.url)){blocked('미국 주식은 이 화면에서 개인 키로 조회하지 않습니다. 종목 차트 또는 보유한 일봉 파일의 분석을 이용하세요.');return;}
     lib=await import('../js/lib/pricecsv.js');txt('provider-info',opts.info);by('provider-link').href=opts.url;by('get').disabled=false;by('access').hidden=false;
