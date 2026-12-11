@@ -2,7 +2,7 @@
 import { h, $, mount, fmt, chg, store, select, segmented, errorBox, loading, toast } from './ui/dom.js';
 import { stockEntryHref, readLocalFind } from './lib/stockentry.js';
 import { buildViewNav } from './ui/viewnav.js';
-import { quoteStamp } from './ui/quote.js';
+import { createQuoteFeed, quoteFreshness } from './ui/quote.js';
 import { getBars, searchSymbols, getStatus, normalizeSymbol, isKrCode, isPartial, marketOf, marketName, benchmarkFor, UNIT_NAME, INTERVALS, RANGES, DEFAULT_RANGE, RANGE_LABEL, DEFAULT_WATCH } from './data/api.js';
 
 export const VIEWS = [
@@ -77,7 +77,8 @@ const announce = (text) => { const el = $('#live'); clearTimeout(sayTimer); moun
 const QUOTE_MS = 61000;
 // 새 값을 받지 못했을 때는 15초 뒤에 다시 묻는다(잠에서 깬 직후에는 연결이 아직 살아나지 않은 때가 있다)
 const RETRY_MS = 15000;
-let quote = null, quoteTimer = null, quoteDue = Infinity, lastGood = null, quoteText = '', missing = null;   // missing: 시세를 한 번도 받지 못한 지금 종목 { symbol, status, text }
+const feed = createQuoteFeed();
+let quoteTimer = null, quoteDue = Infinity, lastGood = null, quoteText = '', missing = null;   // missing: 시세를 한 번도 받지 못한 지금 종목 { symbol, status, text }
 
 // 아직 보지 않은 것의 수: 조건 알림(unread)과 전략 모의 운용의 체결(unreadPaper)
 const unreadOf = (loop) => (loop && typeof loop.unread === 'function' ? Math.max(0, Math.round(Number(loop.unread())) || 0) : 0), unread = () => unreadOf(alertLoop), unreadPaper = () => unreadOf(paperLoop);
@@ -91,16 +92,26 @@ const starButton = (sym) => h('button', { class: 'btn xs ghost', type: 'button',
 // 오래 거래되지 않은 종목은 해까지 적는다('03-21 15:30'만 적으면 올해로 읽힌다)
 // 장중 한국 종목의 지금 값에 붙은 때는 네이버가 값을 새로 찍은 때다. 거래가 드문 종목은 마지막 체결이 그보다 한참 앞일 수 있어 '체결'이라고 하지 않는다
 const ageText = (stamp) => stamp.at ? `${stamp.text} · ${fmt.ago(stamp.at)}` : stamp.text;
-// failed: 이번에는 새로 받지 못한 까닭. 앞서 받은 값은 지우지 않고 그 사실을 옆에 적는다
-function paintQuote(failed = null) {
-  const b = quote, sym = state.symbol, n = b.c.length, px = b.c[n - 1], prev = n > 1 ? b.c[n - 2] : NaN, hadStar = document.activeElement && document.activeElement.id === 'star';
-  const stamp = quoteStamp(b), pair = (b.meta || {}).marketPair;
-  quoteText = `${state.name} ${fmt.price(px, b.currency)}`;
+// 마지막 성공값과 이번 갱신 실패는 별개다. 5초 시계에서도 같은 판정으로 갱신하며 관심 단추의 초점은 그대로 둔다.
+function paintQuoteStatus() {
+  const quote = feed.quote; if (!quote || quote.symbol !== state.symbol) return;
+  const { stamp, text, title, warning } = quoteFreshness(quote.bars, { failed: feed.failure });
+  const age = $('#q-age'), flag = $('#q-state');
+  const ageLabel = ageText(stamp); if (age.textContent !== ageLabel) mount(age, ageLabel);
+  age.title = stamp.title;
+  if (flag.textContent !== text) mount(flag, text);
+  flag.title = title; flag.className = warning ? 'q-time q-warn' : 'q-time'; flag.hidden = !text;
+  const next = `${state.name} ${fmt.price(quote.price, quote.bars.currency)}${warning ? ' · 확인 필요' : ''}`;
+  if (next !== quoteText) { quoteText = next; drawTitle(); }
+}
+function paintQuote() {
+  const { bars: b, symbol: sym, price: px, prev } = feed.quote, hadStar = document.activeElement && document.activeElement.id === 'star';
+  const pair = (b.meta || {}).marketPair;
   mount($('#quote'), h('span', { class: 'q-name', title: b.name }, state.name), h('span', { class: 'q-sym', title: pair ? `대시보드 기호: ${sym}` : null }, pair ? `${state.exchange} ${pair} · ${marketName(sym)}` : `${sym} · ${marketName(sym)}${state.exchange ? ` · ${state.exchange}` : ''}`),
     h('span', { class: 'q-px' }, fmt.price(px, b.currency), ' ', h('span', { class: 'q-sym', title: UNIT_NAME[b.currency] || null }, b.currency)), chg(px / prev - 1),
     b.gapBeforeLast ? h('span', { class: 'q-time', title: '직전 거래일의 값이 아직 오지 않아 그 전 거래일 종가와 견줬습니다' }, '이틀 치 등락') : null,
-    h('span', { class: 'q-time', id: 'q-age', title: stamp.title }, ageText(stamp)),
-    failed ? h('span', { class: 'q-time', title: failed.message }, '· 새 시세를 받지 못해 앞서 받은 값입니다') : null, starButton(sym));
+    h('span', { class: 'q-time', id: 'q-age' }), h('span', { class: 'q-time', id: 'q-state' }), starButton(sym));
+  paintQuoteStatus();
   if (hadStar) $('#star').focus();
   drawTitle();
 }
@@ -120,20 +131,24 @@ function findAgain(text) { const q = $('#q'); q.value = text; q.focus(); q.dispa
 
 // auto: 시간이 돼서 스스로 다시 받는 것. 못 받던 종목이면 안내와 단추를 그대로 둔 채 묻고, 까닭이 달라졌을 때만 고쳐 그린다(초점과 화면 읽기를 끊지 않게)
 async function loadQuote(auto = false) {
-  const sym = state.symbol; let bad = false; clearTimeout(quoteTimer); quoteDue = Infinity;
-  if (quote && quote.askedFor !== sym) quote = null;
+  const sym = state.symbol, request = feed.begin(sym); let bad = false; clearTimeout(quoteTimer); quoteDue = Infinity;
   if (missing && (missing.symbol !== sym || !auto)) missing = null;
-  if (!quote && !missing) { quoteText = ''; mount($('#quote'), h('span', { class: 'q-name' }, state.name), h('span', { class: 'q-sym' }, sym), h('span', { class: 'q-time' }, '시세 불러오는 중…')); drawTitle(); }   // 앞 종목의 값이 남아 있지 않게
+  if (!feed.quote && !missing) { quoteText = ''; mount($('#quote'), h('span', { class: 'q-name' }, state.name), h('span', { class: 'q-sym' }, sym), h('span', { class: 'q-time' }, '시세 불러오는 중…')); drawTitle(); }   // 앞 종목의 값이 남아 있지 않게
   try {
-    const b = await getBars(sym, '1d', '1mo', { ttl: 45000 }); if (sym !== state.symbol) return;
-    const n = b.c.length, m = b.meta || {}; if (!n) throw new Error('받은 봉이 없습니다');
+    const b = await getBars(sym, '1d', '1mo', { ttl: 45000 }); if (!feed.current(request) || sym !== state.symbol) return;
+    const { price: px, prev } = feed.accept(request, b), m = b.meta || {};
     if (!names[sym] && b.name) { names[sym] = b.name; store.set('names', names); }
-    const px = b.c[n - 1], prev = n > 1 ? b.c[n - 2] : NaN;
     state.name = nameOf(sym); state.currency = b.currency; state.gmtoffset = b.gmtoffset; state.exchange = m.fullExchangeName || m.exchangeName || ''; state.lastPrice = px;
-    b.askedFor = sym; quote = b; missing = null; lastGood = { symbol: sym, name: state.name }; paintQuote();
+    missing = null; lastGood = { symbol: sym, name: state.name }; paintQuote();
     for (const fn of listeners) { try { fn({ symbol: sym, price: px, prev, bars: b }); } catch (e) { console.error(e); } }
-  } catch (e) { if (sym !== state.symbol) return; bad = e.status !== 404; if (quote) paintQuote(e); else if (!missing || missing.text !== e.message) paintMissing(e); }
-  nextQuote(bad ? RETRY_MS : QUOTE_MS);
+  } catch (e) {
+    if (!feed.current(request) || sym !== state.symbol) return;
+    bad = e.status !== 404;
+    feed.fail(request, e);
+    if (feed.quote) paintQuoteStatus();
+    else if (!missing || missing.status !== e.status || missing.text !== e.message) paintMissing(e);
+  }
+  if (feed.current(request)) nextQuote(bad ? RETRY_MS : QUOTE_MS);
 }
 const nextQuote = (ms = QUOTE_MS) => { quoteDue = Date.now() + ms; clearTimeout(quoteTimer); quoteTimer = setTimeout(tick, ms); };
 // 화면이 가려져 있으면 쉬고, 다시 보일 때 바로 받는다
@@ -143,7 +158,7 @@ function tick() { if (document.visibilityState !== 'visible') return; if (missin
 // 'N분 전'은 그린 때 굳은 글이라 5초마다 글자만 고친다(요청은 보내지 않는다). 잠들었던 컴퓨터에서는 타이머가 그만큼 늦어지므로, 물을 때가 지났는지도 시계로 함께 본다
 function ageTick() {
   if (document.visibilityState !== 'visible') return;
-  const el = $('#q-age'); if (el && quote && quote.askedFor === state.symbol) { const text = ageText(quoteStamp(quote)); if (el.textContent !== text) mount(el, text); }
+  paintQuoteStatus();
   if (Date.now() >= quoteDue) tick();
 }
 
