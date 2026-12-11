@@ -122,7 +122,7 @@ function paintMissing(e) {
   mount($('#quote'), h('span', { class: 'q-name' }, state.name), state.name !== sym ? h('span', { class: 'q-sym' }, sym) : null,
     h('span', { class: 'q-time', title: e.message }, text),
     e.status === 404 ? h('button', { class: 'btn xs', type: 'button', onclick: () => findAgain(sym.replace(/[.=-].*$/, '') || sym) }, '이 기호로 찾기') : h('button', { class: 'btn xs', type: 'button', onclick: async () => { await loadQuote(); const b = $('#quote button'); if (b) b.focus(); } }, '다시 시도'),
-    stockHelp(sym, state.view) || h('a', { class: 'btn xs', href: 'csv.html' }, '내 일봉 CSV 분석'),
+    marketOf(sym) === 'CRYPTO' ? null : $('#stock-start') ? (e.status === 404 ? stockHelp(sym, state.view) : null) : h('a', { class: 'btn xs', href: 'csv.html' }, '내 일봉 CSV 분석'),
     back ? h('button', { class: 'btn xs ghost', type: 'button', onclick: () => ctx.setSymbol(back.symbol, back.name) }, `돌아가기: ${back.name}`) : null);
   drawTitle();
 }
@@ -341,7 +341,7 @@ async function drawFoot() {
   const el = $('#foot'), link = (go, text) => h('a', { href: goHref(go), dataset: { go }, onclick: (e) => { if (e.currentTarget.getAttribute('href') === location.hash) window.dispatchEvent(new Event('hashchange')); } }, text);   // 이미 그 주소여도 그 칸으로 다시 간다
   const base = [remind ? h('span', { class: 'foot-remind' }, `${remind}. `, link('guide:mydata', '내려받기')) : null,
     h('span', null, '시세는 거래소에 따라 15~20분 늦을 수 있습니다. ', link('guide:sources', '자료 출처와 지연')), h('span', null, '분석용 화면입니다. 특정 종목을 사거나 팔라는 조언이 아니며 실제 주문은 보내지 않습니다.')];
-  try { const s = await getStatus(); mount(el, base, h('span', { title: (s.allowedHosts || []).join(', ') }, `대시보드 서버 정상 · 바깥 요청 ${fmt.int(s.upstreamCalls)}회 · 저장해 둔 값 사용 ${fmt.int(s.cacheHits)}회 · 오류 ${fmt.int(s.errors)}회`)); }
+  try { const s = await getStatus(); mount(el, base, h('span', { title: (s.allowedHosts || []).join(', ') }, `${s.mode === 'browser' ? '이 탭의 자료 연결' : '로컬 서버 연결됨'} · 바깥 요청 ${fmt.int(s.upstreamCalls)}회 · 저장해 둔 값 사용 ${fmt.int(s.cacheHits)}회 · 누적 실패 ${fmt.int(s.errors)}회`)); }
   catch (e) { mount(el, base, h('span', null, `서버에 닿지 않습니다: ${e.message}`)); }
   aimLinks();   // 답을 기다리는 사이에 종목이 바뀌었을 수 있다
 }

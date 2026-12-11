@@ -262,7 +262,7 @@ export default {
       return [kv([['켜진 지', `${Math.round(s.uptimeSec / 60)}분`], ['바깥 요청', `${fmt.int(s.upstreamCalls)}회`], ['저장해 둔 값으로 대신한 횟수', `${fmt.int(s.cacheHits)}회`], ['실패', `${fmt.int(s.errors)}회`],
         ['최근 응답 시간', ms.length ? `중앙값 ${fmt.int(ms[Math.floor(ms.length / 2)])}ms · 가장 느린 것 ${fmt.int(ms[ms.length - 1])}ms (최근 ${ms.length}건)` : '아직 없음']]),
         h('div', { class: 'muted', style: { marginTop: '6px' } }, '출처별 요청 수'), kv(Object.entries(s.byHost || {}).sort((a, b) => b[1] - a[1]).map(([k, v]) => [k, `${fmt.int(v)}회`])),
-        note(`요청할 때 밝히는 이름: ${s.userAgent}`)]; });
+        note(s.mode === 'browser' ? '이 탭에서 실제로 보낸 공급처 요청만 센 수치입니다. 새로 고치면 초기화되며 현재 장애 여부를 보장하지 않습니다.' : `요청할 때 밝히는 이름: ${s.userAgent}`)]; });
     fromHash(); window.addEventListener('hashchange', fromHash);
     return () => window.removeEventListener('hashchange', fromHash);
   },

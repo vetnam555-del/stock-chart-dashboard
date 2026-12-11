@@ -103,7 +103,7 @@ for d, _, fs in os.walk(os.path.join(OUT, "js")):
 assert not LINE, LINE.keys()
 # 체험판에 일부러 넣지 않은 자료는 오류 상자가 아니라 안내 글로 보여 준다
 sub("js/ui/dom.js", [("export const errorBox = (err, retry) => h(", "export const errorBox = (err, retry) => /웹 체험판에 넣지 않았습니다/.test(String((err && err.message) || err)) ? note(String((err && err.message) || err)) : h(")])
-sub("js/views/guide.js", [("const lines = (list) =>", "const TRIAL = '지금 보시는 것은 웹 체험판입니다. 아래 안내는 내려받아 쓰는 판을 기준으로 적은 것이라, 실제 주식 시세·뉴스·공시·경제 일정처럼 체험판에 없는 기능도 나옵니다. 체험판의 가상자산 시세는 바이낸스와 빗썸, 환율은 유럽중앙은행 기준환율, 금리와 경제 통계는 함께 저장한 공식 통계입니다. 항목마다 자료 기준일을 확인하세요.';\nconst lines = (list) =>"),
+sub("js/views/guide.js", [("card('지금 서버 상태', statusBox)", "card('이 탭의 자료 연결 상태', statusBox)"), ("const lines = (list) =>", "const TRIAL = '지금 보시는 것은 웹 체험판입니다. 아래 안내는 내려받아 쓰는 판을 기준으로 적은 것이라, 실제 주식 시세·뉴스·공시·경제 일정처럼 체험판에 없는 기능도 나옵니다. 체험판의 가상자산 시세는 바이낸스와 빗썸, 환율은 유럽중앙은행 기준환율, 금리와 경제 통계는 함께 저장한 공식 통계입니다. 항목마다 자료 기준일을 확인하세요.';\nconst lines = (list) =>"),
     ("'쓰는 법, 용어 풀이, 내 자료, 자료의 출처와 한계')),", "'쓰는 법, 용어 풀이, 내 자료, 자료의 출처와 한계')), note(TRIAL),")])
 open(os.path.join(OUT, ".nojekyll"), "w").close()
 print("만듦:", OUT)

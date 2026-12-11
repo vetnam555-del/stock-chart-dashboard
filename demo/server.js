@@ -138,17 +138,21 @@ export function exampleChart(sym, interval, range) {
 
 // ---------------------------------------------------------------- 실제 값: 가상자산
 const net = new Map(), feeds = new Map();
+// 이 탭에서 실제로 공급처에 보낸 요청만 센다. 사용자의 검색어·기호·URL·파일 내용은 기록하지 않는다.
+const diag = { calls: 0, hits: 0, errors: 0, byHost: {}, recent: [] };
+const feedHost = u => /^https:\/\/(api\.(?:binance\.com|bithumb\.com|frankfurter\.dev))\//.exec(u)?.[1];
 // 대기열부터 본문 수신까지 한 번에 제한한다. 같은 요청은 합치고, 제한 응답은 공급처 전체에 적용한다.
 async function getTimed(url, ttl, what, fromNetwork = true, decode) {
-  const budget = 8000, hit = net.get(url);
-  if (hit && Date.now() - hit.at < (hit.pending ? budget : ttl)) return hit.p;
+  const budget = 15000, hit = net.get(url), host = feedHost(url);
+  if (hit && Date.now() - hit.at < (hit.pending ? budget : ttl)) { if (host && !hit.pending) diag.hits++; return hit.p; }
   if (!feeds.has(what)) feeds.set(what, { active: 0, queue: [], until: 0 });
   const feed = feeds.get(what), limited = () => new Fail(`${what} 요청이 제한되었습니다. ${Math.max(1, Math.ceil((feed.until - Date.now()) / 1000))}초 뒤에 다시 받아 주세요`, 503);
   if (Date.now() < feed.until) throw limited();
   if (feed.queue.length >= 60) throw new Fail(`${what}에 대기 중인 요청이 많습니다. 잠시 뒤 다시 받아 주세요`, 503);
   const rec = { at: Date.now(), pending: true, p: null };
   rec.p = (async () => {
-    let wake, timer, done = false;
+    let wake, timer, done = false, startedAt = null;
+    const record = status => { if (host && startedAt !== null) { if (status !== 200) diag.errors++; diag.recent.push({ host, status, ms: Math.max(0, Date.now() - startedAt) }); if (diag.recent.length > 80) diag.recent.shift(); } };
     const gate = new Promise((go) => { if (feed.active < 3) { feed.active++; go(); } else { wake = go; feed.queue.push(go); } });
     const controller = typeof AbortController === 'function' ? new AbortController() : null;
     const deadline = new Promise((_, reject) => { timer = setTimeout(() => {
@@ -160,6 +164,7 @@ async function getTimed(url, ttl, what, fromNetwork = true, decode) {
       await gate;
       if (done) return;
       if (Date.now() < feed.until) throw limited();
+      if (host) { startedAt = Date.now(); diag.calls++; diag.byHost[host] = (diag.byHost[host] || 0) + 1; }
       let r; try { r = await realFetch(url, { credentials: 'omit', referrerPolicy: 'no-referrer', ...(fromNetwork ? { cache: 'no-store' } : {}), ...(controller ? { signal: controller.signal } : {}) }); }
       catch (_) { throw new Fail(`${what}에 닿지 못했습니다. 인터넷 연결을 확인한 뒤 다시 받아 주세요`, 502); }
       if (done) return;  // 취소를 무시한 전송이 뒤늦게 끝나도 새 캐시·제한 시간을 건드리지 않는다.
@@ -176,8 +181,8 @@ async function getTimed(url, ttl, what, fromNetwork = true, decode) {
       const result = await Promise.race([deadline, read()]); rec.pending = false; rec.at = Date.now();
       // 최신 페이지가 비어 실패한 조회는 곧바로 다시 받을 수 있다. 상장 전 과거 페이지의 빈 결과는 재사용한다.
       if (decode && !result.value.length && ttl <= budget && net.get(url) === rec) net.delete(url);
-      return result;
-    }
+      record(200); return result;
+    } catch (e) { record(e.status || 502); throw e; }
     finally {
       done = true; if (typeof clearTimeout === 'function') clearTimeout(timer);
       const i = wake ? feed.queue.indexOf(wake) : -1;
@@ -372,15 +377,15 @@ export const ROUTES = {
   },
   caps(q) { const items = {}, skipped = []; for (const s of (q.symbols || '').split(',').filter(Boolean)) { const x = T[s]; if (x && x.shares && x.place !== 'JP') items[s] = { marketCap: Math.round(lastOf(s).price * x.shares), currency: PLACE[x.place].ccy, from: '예시', kind: x.type === 'ETF' ? 'aum' : 'cap' }; else skipped.push(s); } return { items, errors: {}, skipped, cut: [], source: '지어낸 예시 값', fetchedAt: Math.floor(now()) }; },
   'macro/us': () => file('macro_us'), 'macro/world': () => file('macro_world'), 'macro/growth': () => file('macro_growth'), 'macro/yields': () => file('yields'),
-  status: () => ({ ok: true, userAgent: '웹 체험판(서버 없음)', allowedHosts: ['api.binance.com', 'api.bithumb.com', 'api.frankfurter.dev'], uptimeSec: Math.round(performance.now() / 1000), upstreamCalls: calls, cacheHits: 0, errors: 0, byHost: {}, recent: [], serverTime: Math.floor(now()) }),
+  status: () => ({ ok: true, mode: 'browser', userAgent: '웹 체험판(서버 없음)', allowedHosts: ['api.binance.com', 'api.bithumb.com', 'api.frankfurter.dev'], uptimeSec: Math.round((typeof performance !== 'undefined' ? performance.now() : 0) / 1000), upstreamCalls: diag.calls, cacheHits: diag.hits, errors: diag.errors, byHost: { ...diag.byHost }, recent: diag.recent.slice(), serverTime: Math.floor(now()) }),
 };
-let calls = 0, realFetch = null;
+let realFetch = null;
 export async function answer(path, params) {
   const f = ROUTES[path]; if (!f) return [404, { error: { message: '없는 주소입니다' } }];
   try { return [200, await f(params)]; } catch (e) { return [e.status || 500, { error: { message: e instanceof Fail ? e.message : `체험판 안에서 오류가 났습니다: ${e.message}` } }]; }
 }
 export function install(win) {
-  realFetch = win.fetch.bind(win); const counted = realFetch; realFetch = (u, o) => { if (/^https:\/\/api\./.test(u)) calls++; return counted(u, o); };
+  const counted = win.fetch.bind(win); realFetch = counted;
   win.fetch = async (u, o) => { const s = typeof u === 'string' ? u : u.url; if (!s.startsWith('/api/')) return counted(u, o); const url = new URL(s, 'http://x'), [status, body] = await answer(url.pathname.slice(5), Object.fromEntries(url.searchParams)); return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } }); };
 }
 if (typeof window !== 'undefined' && window.document) install(window);

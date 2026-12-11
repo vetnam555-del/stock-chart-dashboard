@@ -28,10 +28,10 @@ try {
   eq('실제 분봉은 살리고 없는 일봉·52주·전일 대비값은 비움',[pc,part.partial,!!part.errors.daily,part.c,m.fiftyTwoWeekHigh,m.fiftyTwoWeekLow,m.regularMarketDayLow,m.regularMarketDayHigh,m.regularMarketVolume,m.previousClose,m.chartPreviousClose],[200,true,true,[12],null,null,null,null,null,null,null]);
   for (const phase of ['headers','body']) {
     globalThis.AbortController = phase === 'headers' ? undefined : class { constructor() { this.signal={aborted:false}; } abort(){this.signal.aborted=true;} };
-    const gate=deferred(); reply=()=>phase==='headers'?gate.p:{ok:true,status:200,json:()=>gate.p}; const symbol=phase.toUpperCase()+'-USD', pending=chart(symbol); await flush(); const opts=calls[calls.length-1][1]; await tick(8000); const [code,b]=await pending;
+    const gate=deferred(); reply=()=>phase==='headers'?gate.p:{ok:true,status:200,json:()=>gate.p}; const symbol=phase.toUpperCase()+'-USD', pending=chart(symbol); await flush(); const opts=calls[calls.length-1][1]; await tick(15000); const [code,b]=await pending;
     eq(phase+' 응답 제한', [code,/시간이 초과/.test(b.error.message),opts.signal?.aborted],[504,true,phase==='body'?true:undefined]); reply=()=>ok([bn()]); eq(phase+' 뒤 다시 받기',(await chart(symbol))[0],200); gate.yes(phase==='headers'?ok([bn()]):[bn()]); await flush();
   }
-  const delayed=deferred();reply=()=>delayed.p;const old=chart('RACE-USD');await flush();clock+=8100;reply=()=>ok([bn()]);const fresh=await chart('RACE-USD');const prior=calls.length;delayed.no(Error('old connection'));eq('이전 요청은 실패', (await old)[0],502);eq('이전 실패가 교체된 캐시를 지우지 않음',[(await chart('RACE-USD'))[0],calls.length,fresh[0]],[200,prior,200]);
+  const delayed=deferred();reply=()=>delayed.p;const old=chart('RACE-USD');await flush();clock+=15100;reply=()=>ok([bn()]);const fresh=await chart('RACE-USD');const prior=calls.length;delayed.no(Error('old connection'));eq('이전 요청은 실패', (await old)[0],502);eq('이전 실패가 교체된 캐시를 지우지 않음',[(await chart('RACE-USD'))[0],calls.length,fresh[0]],[200,prior,200]);
   reply=()=>({ok:false,status:429,headers:{get:()=> '2'}}); const before=calls.length; const batch=await Promise.all(Array.from({length:10},(_,i)=>chart('CAP'+i+'-USD')));eq('429가 들어오면 대기열까지 차단', [batch.every(([c])=>c===503),calls.length-before],[true,3]);
   reply=()=>ok([bn()]);eq('같은 공급처 다른 거래쌍도 즉시 재요청하지 않음',[(await chart('WAIT-USD'))[0],calls.length-before],[503,3]);
   reply=()=>ok([{...bh(),market:'KRW-FREE'}]);eq('다른 거래소는 사용 가능',(await chart('FREE-KRW'))[0],200);await tick(2000);reply=()=>ok([bn()]);eq('Retry-After 이후 회복',(await chart('WAIT-USD'))[0],200);
@@ -41,6 +41,8 @@ try {
   reply=(u)=>ok((u.includes('&to=')?[oldest-3*D]:Array.from({length:200},(_,i)=>day-i*D)).map((ms)=>({...bh(ms),market:'KRW-PAGED'})));
   const [pageCode,paged]=await chart('PAGED-KRW');eq('빗썸은 200개 뒤 실제 마지막 봉보다 앞쪽으로 1회만 이어받음', [pageCode,calls.length-start,calls[start+1][0].includes('&to='+iso(oldest+9*H)),paged.t.length,paged.t[0],paged.t[200]], [200,2,true,201,(oldest-3*D)/1000,day/1000]);
   reply=()=>({ok:false,status:418,headers:{get:()=>null}}); const blocked=await chart('BAN-USD');eq('Retry-After가 없으면 공급처에 30초 대기',[blocked[0],/30초/.test(blocked[1].error.message)],[503,true]); await tick(30000);reply=()=>ok([bn()]);eq('기본 대기시간 이후 회복',(await chart('BAN-USD'))[0],200);
+  const [,state]=await answer('status',{});eq('실제 외부 요청·본문/제한 실패·캐시만 집계', [state.mode,state.upstreamCalls===calls.length,state.errors>0,state.cacheHits>0,Object.values(state.byHost).reduce((a,b)=>a+b,0)===calls.length],['browser',true,true,true,true]);
+  eq('최근 연결은 종목·주소·요청 내용을 보관하지 않음',state.recent.every(r=>Object.keys(r).sort().join(',')==='host,ms,status'),true);
   eq('정리된 타이머',timers.size,0);
 } finally { [Date.now,globalThis.setTimeout,globalThis.clearTimeout,globalThis.AbortController]=original; }
 log(`통과 ${pass}건, 실패 ${fail}건`); if (fail) throw Error('공급처 검증 실패');
