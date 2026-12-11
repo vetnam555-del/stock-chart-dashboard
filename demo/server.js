@@ -1,3 +1,4 @@
+import { searchEquities } from './equity-catalog.js';
 // 웹에서 바로 여는 판(체험판)의 서버 대역. 화면이 부르는 /api/… 를 브라우저 안에서 받아 답한다.
 //  실제 값: 가상자산(바이낸스·빗썸 공개 주소), 환율 기준값(유럽중앙은행, frankfurter.dev 로 받음), 국채 수익률·경제 통계(data/*.json. 만든 날의 공식 통계)
 //  지어낸 값: 이름에 '예시'가 든 회사·지수·ETF·선물. 기호와 날짜로 정한 난수라 언제 열어도 지난 값이 같다. 실제 시장과 아무 관계가 없다.
@@ -353,6 +354,8 @@ export function search(q) {
   const fx = FX.exec(k), ref = !!YIELD[k] || k === 'DX-Y.NYB' || (fx && ECB.has(fx[1] || 'USD') && ECB.has(fx[2]) && (fx[1] || 'USD') !== fx[2]);
   if (!out.length && (ref || futureOf(k))) out.push({ symbol: k, name: (YIELD[k] || [])[1] || k, exchange: ref ? '공식 기준 자료' : '예시 값', via: '체험판' });
   const exampleTicker = !!T[k] && ['ETF', 'INDEX', 'FUTURE'].includes(T[k].type);
+  const desk = searchEquities(q).slice(0, 10).map(e => ({ symbol: e.symbol, name: e.name, exchange: e.exchange + ' 실제 주식 화면', type: 'EQUITY', desk: true }));
+  if (desk.length) return { items: [...desk, ...out].slice(0,12), errors: [], partial: false, stockMissing: false, exampleTicker: false };
   return { items: out.sort((a, b) => (b.symbol === k) - (a.symbol === k)).slice(0, 12), stockMissing: !out.length, exampleTicker, errors: [], partial: false };
 }
 

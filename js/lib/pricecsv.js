@@ -1,11 +1,11 @@
-// 로컬 파일 전용. 시세 공급자, 앱 상태, 저장소에 의존하지 않는다.
+// 이용자가 기기에 입력한 일봉 전용. 시세 공급자, 앱 상태, 저장소에 의존하지 않는다.
 import { DEFAULT_COSTS, readyIndex, runStrategy } from './backtest.js';
 import { strategyById } from './strategies.js';
 import { maxDrawdown } from './stats.js';
 
 export const MAX_BYTES = 2 * 1024 * 1024, MAX_BARS = 10000;
 const DAY = 86400, REQUIRED = ['date', 'open', 'high', 'low', 'close', 'volume'];
-const HEADERS = new Map(Object.entries({ date: 'date', 날짜: 'date', 일자: 'date', 거래일: 'date', open: 'open', 시가: 'open', high: 'high', 고가: 'high', low: 'low', 저가: 'low', close: 'close', 종가: 'close', volume: 'volume', 거래량: 'volume', symbol: 'symbol', ticker: 'symbol', 종목코드: 'symbol', 'adj close': 'adjClose', 수정종가: 'adjClose', 대비: 'change', 전일대비: 'change', 등락률: 'changePct', '등락률(%)': 'changePct', 거래대금: 'amount', '거래대금(원)': 'amount' }));
+const HEADERS = new Map(Object.entries({ date: 'date', 날짜: 'date', 일자: 'date', 거래일: 'date', 거래일자: 'date', open: 'open', 시가: 'open', high: 'high', 고가: 'high', low: 'low', 저가: 'low', close: 'close', 종가: 'close', volume: 'volume', 거래량: 'volume', '거래량(주)': 'volume', symbol: 'symbol', ticker: 'symbol', 종목코드: 'symbol', 'adj close': 'adjClose', 수정종가: 'adjClose', 대비: 'change', 전일대비: 'change', 등락률: 'changePct', '등락률(%)': 'changePct', 거래대금: 'amount', '거래대금(원)': 'amount' }));
 const EXTRAS = new Set(['change', 'changePct', 'amount']);
 const MAX_COLUMNS = new Set(HEADERS.values()).size;
 const BAD_TEXT = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff\ufffd]/;
@@ -75,8 +75,8 @@ function decodeExtended949(bytes, decoder) {
   if (start < bytes.length) pieces.push(decoder.decode(bytes.subarray(start))); return pieces.join('');
 }
 
-// 따옴표·이스케이프·쉼표를 읽되, 한 셀이 여러 줄인 표나 깨진 따옴표는 고쳐 쓰지 않는다.
-function cells(line, num) {
+// 열 구분자는 첫 행으로 한 번만 결정한다. 한 셀이 여러 줄인 표나 깨진 따옴표는 고쳐 쓰지 않는다.
+function cells(line, num, sep) {
   if (!line.trim()) rowError(num, '중간에 빈 행이 있습니다. 빠진 자료인지 확인하세요.');
   if (line.length > 1024) rowError(num, '한 줄이 너무 깁니다(최대 1,024자).');
   const out = []; let i = 0;
@@ -85,9 +85,9 @@ function cells(line, num) {
     if (line[i] === '"') {
       let closed = false; i++;
       while (i < line.length) { const ch = line[i++]; if (ch !== '"') val += ch; else if (line[i] === '"') { val += '"'; i++; } else { closed = true; break; } }
-      if (!closed || (i < line.length && line[i] !== ',')) rowError(num, '따옴표가 닫히지 않았거나 뒤에 다른 문자가 있습니다.');
+      if (!closed || (i < line.length && line[i] !== sep)) rowError(num, '따옴표가 닫히지 않았거나 뒤에 다른 문자가 있습니다.');
     } else {
-      const begin = i; while (i < line.length && line[i] !== ',') i++;
+      const begin = i; while (i < line.length && line[i] !== sep) i++;
       val = line.slice(begin, i); if (val.includes('"')) rowError(num, '따옴표는 셀 전체를 감싸야 합니다.');
     }
     out.push(val.trim()); if (i === line.length) break;
@@ -118,9 +118,11 @@ export function parsePriceCsv(text) {
   checkSize(text.length);
   text = text.replace(/^\ufeff/, '');
   if (BAD_TEXT.test(text)) fail('읽을 수 없는 문자입니다. 원본을 UTF-8 또는 CP949 CSV로 다시 내보내세요.');
-  const lines = text.trimEnd().split(/\r\n|\r|\n/, MAX_BARS + 2);
+  const lines = text.replace(/[\r\n]+$/, '').split(/\r\n|\r|\n/, MAX_BARS + 2);
   if (lines.length > MAX_BARS + 1) fail('일봉은 최대 10,000개까지 읽습니다. 기간을 줄여 주세요.');
-  const headers = cells(lines[0], 1), keys = headers.map((cell) => {
+  const sep = lines[0].includes('\t') ? '\t' : ',';
+  if (sep === '\t' && lines[0].includes(',')) rowError(1, '열 구분자가 섞였습니다. 헤더와 모든 행을 같은 쉼표 또는 탭으로 구분하세요.');
+  const headers = cells(lines[0], 1, sep), keys = headers.map((cell) => {
     const key = HEADERS.get(cell.toLowerCase());
     if (!key) rowError(1, '지원하지 않는 열입니다. 계좌·체결·다른 식별 열을 제외하고 안내한 일봉 열만 남기세요.');
     return key;
@@ -134,7 +136,9 @@ export function parsePriceCsv(text) {
   const priceKey = (v) => /^(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?$/.test(v) ? v.replace(/,/g, '').replace(/^0+(?=\d)/, '').replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, '') : null;
   let symbol = null, up = false, down = false, adjConflict = 0;
   for (let i = 1; i < lines.length; i++) {
-    const line = i + 1, fields = cells(lines[i], line);
+    const line = i + 1;
+    if (sep === ',' && lines[i].includes('\t')) rowError(line, 'CSV 행에 탭이 섞였습니다. 모든 행을 같은 구분자로 작성하세요.');
+    const fields = cells(lines[i], line, sep);
     if (fields.length !== keys.length) rowError(line, '열 개수가 첫 행과 다릅니다. 빠진 값 또는 따옴표 없는 천 단위 쉼표를 확인하세요.');
     const row = { line };
     keys.forEach((k, j) => {
@@ -154,7 +158,52 @@ export function parsePriceCsv(text) {
   }
   const order = !down ? 'asc' : !up ? 'desc' : 'mixed';
   if (order === 'desc') rows.reverse(); else if (order === 'mixed') rows.sort((a, b) => a.t - b.t);
-  return { rows, symbol, order, hasAdj: adj !== -1, adjConflict, ignored };
+  return { rows, symbol, order, hasAdj: adj !== -1, adjConflict, ignored, format: sep === '\t' ? 'TSV' : 'CSV' };
+}
+
+// 붙여넣기 한글은 UTF-8에서 글자당 여러 바이트다. 초과 자료를 잘라 일부만 분석하지 않는다.
+export function parsePastedPriceTable(text) {
+  if (typeof text !== 'string' || !text) fail('헤더와 한 종목의 일봉을 복사해 붙여넣으세요.');
+  checkSize(text.length); if (!text.trim()) fail('헤더와 한 종목의 일봉을 복사해 붙여넣으세요.'); let bytes = 0;
+  for (const ch of text) { const c = ch.codePointAt(0); bytes += c < 128 ? 1 : c < 2048 ? 2 : c < 65536 ? 3 : 4; if (bytes > MAX_BYTES) checkSize(bytes); }
+  return parsePriceCsv(text);
+}
+
+const LINK_NAME = /^[\p{L}\p{M}\p{N} &.'()·+\-]{1,64}$/u;
+const LINK_ERROR = '링크의 종목코드 또는 시장을 확인할 수 없습니다. 종목을 다시 선택하거나 종목 지정 없이 열어 주세요.';
+function equityCode(raw, market) {
+  if (typeof raw !== 'string' || raw.length > 32 || !/^[A-Za-z0-9.:\-]+$/.test(raw)) return null;
+  const s = raw.toUpperCase();
+  if (market === 'KR') {
+    // 국내 단축코드(앞자리 0 보존). KRX는 시장을 특정하지 않으므로 접미사를 추정하지 않는다.
+    const m = /^(?:(KRX|KOSPI|KOSDAQ):)?A?(\d[0-9A-Z]{4}\d|\d{5}[A-Z])(?:\.(KS|KQ))?$/.exec(s);
+    if (!m) return null;
+    const ex = m[1] === 'KOSPI' ? 'KS' : m[1] === 'KOSDAQ' ? 'KQ' : '';
+    if (ex && m[3] && ex !== m[3]) return null;
+    const exchange = m[3] || ex; return { key: m[2], exchange, symbol: m[2] + (exchange ? '.' + exchange : '') };
+  }
+  if (market !== 'US') return null;
+  const m = /^(?:(NASDAQ|NYSE|AMEX|NYSEARCA|ARCA|CBOE|BATS):)?([A-Z]{1,5})(?:[.-]([A-Z]))?$/.exec(s);
+  // .T, .L, .V, .F 등 해외 거래소 식별자와 모호한 점 표기는 미국 클래스로 추정하지 않는다.
+  if (!m || (s.includes('.') && !['A','B'].includes(m[3]))) return null;
+  const key = m[2] + (m[3] ? '-' + m[3] : ''); return { key, exchange: m[1] === 'ARCA' ? 'NYSEARCA' : m[1] || '', symbol: key };
+}
+// URLSearchParams를 주입받아 중복 필드도 감지한다. URL 값은 가격·파일·HTML이 될 수 없다.
+export function equityContext(params) {
+  const fields = ['symbol','name','market'].map((k) => params.getAll(k));
+  if (fields.every((v) => !v.length)) return null;
+  if (fields.some((v) => v.length > 1)) return { error: LINK_ERROR };
+  const [[raw], [name], [market]] = fields, code = equityCode(raw, market);
+  if (!code) return { error: LINK_ERROR };
+  return { ...code, market, name: name && LINK_NAME.test(name) ? name : '', currency: market === 'KR' ? 'KRW' : 'USD', zone: market === 'KR' ? 'Asia/Seoul' : 'America/New_York' };
+}
+export function checkEquityContext(context, symbol, { currency, zone }) {
+  if (!context) return;
+  if (context.error) fail(context.error);
+  if (currency !== context.currency || zone !== context.zone) fail('선택한 종목과 통화 또는 거래소 시간대가 다릅니다. 종목이나 자료를 다시 확인하세요.');
+  if (symbol === null) return; // 열이 없는 경우 이용자의 명시적 확인만 가능하다. 결과에서도 구별한다.
+  const actual = equityCode(symbol, context.market);
+  if (!actual || actual.key !== context.key || (actual.exchange && context.exchange && actual.exchange !== context.exchange)) fail(`선택한 종목(${context.symbol})과 자료의 종목코드(${symbol})가 일치하지 않습니다. 다른 종목의 가격으로 계산하지 않았습니다.`);
 }
 
 export function marketDays(zone, now = Date.now()) {

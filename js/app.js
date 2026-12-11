@@ -193,7 +193,7 @@ function setupSearch() {
   const draw = (text = '') => {
     box.hidden = false; list.hidden = !items.length;
     const help = (stockMissing || exampleTicker) && stockHelp(splitSearch(query).term, target || 'chart');
-    const reason = help ? (stockMissing ? '웹 체험판에 이 종목의 실제 시세가 없습니다.' : '이 기호는 웹 체험판에서 예시 값으로 표시합니다.') : text;
+    const reason = help ? (stockMissing ? '가상자산·예시 화면에는 이 종목의 실제 시세가 없습니다.' : '이 기호는 웹 체험판에서 예시 값으로 표시합니다.') : text;
     mount(msg, reason, help ? [' ', help] : null); msg.hidden = !reason;
     mount(list, items.map((it, i) => h('div', { class: i === sel ? 'opt on' : 'opt', role: 'option', id: `opt-${i}`, 'aria-selected': String(i === sel), onmousedown: (e) => { e.preventDefault(); if (!e.button) pick(it); } },
       h('span', { class: 'sym' }, it.symbol), h('span', { class: 'nm' }, it.name || ''), h('span', { class: 'ex' }, target ? `${VIEW_NAME[target]} 열기` : [it.exchange, KIND[it.type] || it.type].filter(Boolean).join(' · ')))));
@@ -202,7 +202,7 @@ function setupSearch() {
   };
   // 기다리던 것까지 모두 그만두고 닫는다
   const stop = () => { token++; clearTimeout(timer); items = []; sel = -1; query = ''; target = null; pending = false; enter = false; stockMissing = false; exampleTicker = false; box.hidden = true; q.setAttribute('aria-expanded', 'false'); q.removeAttribute('aria-activedescendant'); };
-  const pick = (it) => { const view = target; stop(); q.value = ''; q.blur(); if (view) ctx.go(view, it.symbol, it.name); else ctx.setSymbol(it.symbol, it.name); };
+  const pick = (it) => { if (it.desk) { location.assign(stockEntryHref(it.symbol, target || 'chart')); return; } const view = target; stop(); q.value = ''; q.blur(); if (view) ctx.go(view, it.symbol, it.name); else ctx.setSymbol(it.symbol, it.name); };
   const rawOf = (text) => { const raw = normalizeSymbol(text); return SYMBOL_OK.test(raw) && !isKrCode(raw) ? raw : null; };
   // 고른 결과를 연다. 고른 것이 없으면 적은 말을 기호로 보고 연다(여섯 자리 숫자만으로는 시장을 알 수 없어 열지 않는다)
   const open = () => { if (items[sel]) { pick(items[sel]); return; } if (target || stockMissing) return; const raw = rawOf(query); if (raw) pick({ symbol: raw }); };
@@ -216,7 +216,7 @@ function setupSearch() {
       // 똑같은 기호가 있으면 그것을, 없으면 첫 결과를 고른다. 옵션 계약은 스스로 고르지 않는다
       sel = items.findIndex((it) => it.symbol === raw); if (sel < 0 && !share) sel = items.findIndex((it) => it.type !== 'OPTION');
       if (enter) { enter = false; open(); if (my !== token) return; }
-      draw(!items.length && target ? '일치하는 종목이 없습니다. 종목명이나 기호를 확인해 주세요.' : !items.length ? '웹 체험판에 없는 종목입니다. 가상자산(비트코인, ETH …)과 예시 종목(예시전자, 예시반도체 …)만 열 수 있습니다. 실제 주식은 내려받아 쓰는 판에서 볼 수 있습니다.' : isPartial(r) ? '일부 출처가 답하지 않아 빠진 종목이 있을 수 있습니다.' : '');
+      draw(!items.length && target ? '일치하는 종목이 없습니다. 종목명이나 기호를 확인해 주세요.' : !items.length ? '웹 체험판에 없는 종목입니다. 여기는 가상자산·예시 작업 공간입니다. 실제 주식은 주식 검색 화면에서 엽니다.' : isPartial(r) ? '일부 출처가 답하지 않아 빠진 종목이 있을 수 있습니다.' : '');
       if (items.length) announce(`찾은 종목 ${items.length}개. 위아래 화살표로 고르고 Enter로 엽니다`);
     } catch (e) {
       if (my !== token) return; pending = false;
