@@ -1,18 +1,27 @@
-import { analyzePriceCsv, BASES, checkEquityContext, checkSize, closePlot, CURRENCIES, decodePriceBytes, equityContext, parsePastedPriceTable, parsePriceCsv, ZONES } from './lib/pricecsv.js';
+import { clearCandles, renderCandles } from './lib/ohlcplot.js';
+import { dailyMetricRows, analyzePriceCsv, BASES, checkEquityContext, checkSize, closePlot, CURRENCIES, decodePriceBytes, equityContext, parsePastedPriceTable, parsePriceCsv, ZONES } from './lib/pricecsv.js';
 
 const by = (id) => document.getElementById(id), form = by('csv-form');
 const text = (id, s) => { by(id).textContent = s; };
 const addOption = (id, value, label) => { const opt = document.createElement('option'); opt.value = value; opt.textContent = label; by(id).append(opt); };
 for (const c of CURRENCIES) addOption('currency', c, c);
 for (const [z, label] of ZONES) if (z !== 'other') addOption('zone', z, label);
-const context = equityContext(new URLSearchParams(location.search));
+const params=new URLSearchParams(location.search), context=equityContext(params);
+// 이 사이트의 분석 탭에 들어있을 때도 입력·원시값·결과를 부모에 전달하지 않는다. CSS 높이만 같은 출처로 알린다.
+if(params.get('panel')==='desk' && window.parent!==window) {
+  const html=document.documentElement, main=document.querySelector('main');
+  html.classList.add('in-desk'); html.dataset.deskTheme=params.get('theme')==='light'?'light':'dark';
+  const notify=()=>{const h=Math.ceil(main.getBoundingClientRect().height)+2;if(h>=100&&h<=20000)window.parent.postMessage({type:'stockdesk:local-height:v1',height:h},location.origin);};
+  window.addEventListener('message',evt=>{if(evt.origin===location.origin&&evt.source===window.parent&&evt.data?.type==='stockdesk:local-theme:v1'&&['light','dark'].includes(evt.data.theme))html.dataset.deskTheme=evt.data.theme;});
+  if(typeof ResizeObserver!=='undefined')new ResizeObserver(notify).observe(main);window.addEventListener('resize',notify);window.addEventListener('load',notify);notify();
+}
 if (context) {
   by('selection').hidden = false;
   if (context.error) { text('selection-title', '선택한 종목을 확인하세요'); text('selection-note', context.error); }
   else {
     // URL의 이름은 참고용으로만 표시한다. 가격·추이를 불러오거나 종목 식별 기준으로 사용하지 않는다.
     text('selection-title', `${context.name ? context.name + ' · ' : ''}${context.symbol} · ${context.market === 'KR' ? '한국' : '미국'} 주식`);
-    const back=document.querySelector('a.back');if(back){back.href='./#/backtest/'+encodeURIComponent(context.market==='US'&&context.exchange?context.exchange+':'+context.symbol.replace('-','.'):context.symbol);back.textContent='선택한 종목으로 돌아가기';}
+    const back=by('csv-back');if(back){back.href='./#/backtest/'+encodeURIComponent(context.market==='US'&&context.exchange?context.exchange+':'+context.symbol.replace('-','.'):context.symbol);back.textContent='선택한 종목으로 돌아가기';}
     text('selection-note', '선택한 종목의 통화와 거래소 시간대를 채웠습니다. 종목코드 열이 있으면 입력 자료와 대조합니다. 가격은 직접 제공한 자료만 씁니다.');
     text('confirm-label', `사용 권한이 있는 ${context.symbol} 일봉이며, 통화와 가격 기준을 확인했습니다.`);
     for (const [id, val] of [['currency', context.currency], ['zone', context.zone]]) {
@@ -28,9 +37,9 @@ function facts(id, pairs) {
 }
 let version = 0;
 function clear() {
-  version++; by('analyze').disabled = !!context?.error; by('result').hidden = true; by('chart').hidden = true;
-  for (const id of ['identity', 'dates', 'prices', 'study', 'notices', 'price-empty', 'study-note', 'chart-caption', 'plot-desc', 'from', 'to', 'status', 'error']) text(id, '');
-  by('line').setAttribute('points', '');
+  version++; by('analyze').disabled = !!context?.error; by('result').hidden = true; by('metrics').hidden=true; by('chart').hidden = true;
+  for (const id of ['identity', 'dates', 'prices', 'daily-readings', 'study', 'notices', 'price-empty', 'study-note', 'chart-caption', 'plot-desc', 'from', 'to', 'status', 'error']) text(id, '');
+  by('line').setAttribute('points', ''); clearCandles(by('candles'));
 }
 function render(source, a, inputLabel) {
   const rows = a.rows, n = rows.length, first = rows[0], end = rows[n - 1];
@@ -47,14 +56,17 @@ function render(source, a, inputLabel) {
   if (a.zeroVolume) notes.push(`거래량이 0인 봉이 ${a.zeroVolume}개 있습니다.`);
   if (a.basis === 'raw') notes.push('분할·병합·배당락이 원주가 변동과 낙폭에 포함될 수 있습니다.');
   else notes.push('네 가격을 제공처가 같은 기준으로 보정했다고 보고, 추가 보정하지 않습니다.');
+  if(a.rawStep)notes.push(a.rawStep+' 원주가가 크게 단절돼 가격 변화와 지표가 기업행동 영향을 받을 수 있습니다. 자산 수익률로 읽지 마세요.');
   text('notices', notes.join(' '));
+  facts('daily-readings',dailyMetricRows(rows,a.currency));by('metrics').hidden=!n;
+  renderCandles(by('candles'), rows, a.currency);
   const chart = closePlot(rows);
   if (chart) {
     text('chart-caption', `종가 범위 ${px(chart.min)} ~ ${px(chart.max)}. 가로축은 관측한 봉 순서입니다.`);
     text('plot-desc', `${first.date} ${px(first.close)}에서 ${end.date} ${px(end.close)}까지. 최저 ${px(chart.min)}, 최고 ${px(chart.max)}.`);
     by('line').setAttribute('points', chart.points); text('from', first.date); text('to', end.date); by('chart').hidden = false;
   }
-  text('price-empty', n === 0 ? '분석할 확정 일봉이 없습니다. 과거 거래일이 포함된 파일을 선택하세요.' : n === 1 ? '확정 봉이 하나뿐이라 그래프·기간 변동·최대낙폭을 계산하지 않았습니다.' : '기간 변동은 첫 종가 대비 마지막 종가의 변화입니다. 최대낙폭은 앞선 종가 고점에서 이후 종가까지의 가장 큰 하락입니다.');
+  text('price-empty', n === 0 ? '분석할 확정 일봉이 없습니다. 과거 거래일이 포함된 파일을 선택하세요.' : n === 1 ? '확정 봉이 하나뿐이라 종가 선 그래프·기간 변동·최대낙폭은 계산하지 않았습니다.' : '기간 변동은 첫 종가 대비 마지막 종가의 변화입니다. 최대낙폭은 앞선 종가 고점에서 이후 종가까지의 가장 큰 하락입니다.');
   const values = n ? [['마지막 종가', px(end.close)]] : [];
   if (n >= 2) { values.push(['기간 종가 변동', percent.format(a.change)], ['종가 최대낙폭', percent.format(a.dd.mdd)]); if (a.dd.mdd < 0) values.push(['낙폭 고점 / 저점 날짜', `${rows[a.dd.peakIdx].date} / ${rows[a.dd.troughIdx].date}`]); }
   facts('prices', values);

@@ -12,9 +12,9 @@
 </head>
 <body>
 <main>
-  <a class="back" href="./index.html">대시보드로 돌아가기</a>
+  <a id="csv-back" class="back" href="./index.html">대시보드로 돌아가기</a>
   <header><p class="kicker">기기에서만 분석</p><h1>내 일봉 분석</h1>
-    <p>사용 권한이 있는 한 종목의 일봉 파일을 열거나, 증권사·스프레드시트에서 복사한 표를 붙여넣으세요. 종가 흐름, 최대낙폭, 전략 백테스트를 계산합니다. 입력한 내용은 전송하거나 저장하지 않습니다.</p>
+    <p>사용 권한이 있는 한 종목의 일봉 파일을 열거나, 증권사·스프레드시트에서 복사한 표를 붙여넣으세요. 일봉 캔들과 거래량, 종가 흐름, 최대낙폭, 전략 백테스트를 확인할 수 있습니다. 입력한 내용은 전송하거나 저장하지 않습니다.</p>
     <div id="selection" class="note" hidden><strong id="selection-title"></strong><p id="selection-note"></p><a href="./csv.html">종목 지정 없이 열기</a></div></header>
   <section aria-labelledby="input-head">
     <h2 id="input-head">일봉 입력</h2>
@@ -35,7 +35,7 @@ YYYY-MM-DD,시가,고가,저가,종가,거래량</code></pre>
           <li>선택 식별 열은 <code>symbol</code>(<code>ticker</code> 또는 종목코드)입니다. 모든 행에 같은 영문·숫자 코드를 적으세요. 열이 없으면 종목 혼합을 판별할 수 없습니다.</li>
           <li>가격은 양수(최대 1조, 소수 8자리), 거래량은 0 이상의 정수입니다. 쉼표 구분 CSV의 천 단위 숫자는 <code>"1,000"</code>처럼 감싸세요. 탭 구분 표에서는 그대로 붙여넣어도 됩니다. 필수 열의 단위·부호·지수 표기, 빈칸·중복 날짜는 받지 않습니다.</li>
           <li>미국식 <code>Date,Open,High,Low,Close,Adj Close,Volume</code>도 읽습니다. 원주가를 선택하면 별도의 <code>Adj Close</code>(수정종가)를 사용하지 않습니다. 수정 OHLC는 제공처가 네 가격을 같은 기준으로 보정한 파일만 선택하세요. 별도 수정종가가 있으면 모든 행에서 종가와 같아야 합니다.</li>
-          <li>계산에서 제외하는 열은 대비·전일대비, 등락률·등락률(%), 거래대금·거래대금(원)입니다. 그 밖의 추가 열은 거부합니다. 계좌·잔고·체결 내역은 넣지 마세요.</li></ul>
+          <li>KRX ‘개별종목 시세 추이’는 원·주 단위, 제목 한 줄로 받으세요. 거래량은 ‘거래량’ 또는 ‘거래량 / 전체’를 사용합니다. 대비·등락률, 거래대금, 정규시장·애프터마켓 상세 수량·금액, 시가총액, 상장주식수는 계산에서 제외합니다. 정규시장 거래량을 전체로 간주하지 않습니다. 그 밖의 추가 열은 거부합니다. 계좌·잔고·체결 내역은 넣지 마세요.</li></ul>
       </details>
       <div class="fields">
         <div><label for="currency">파일의 가격 통화</label><select id="currency" required><option value="">통화 선택</option></select></div>
@@ -56,11 +56,14 @@ YYYY-MM-DD,시가,고가,저가,종가,거래량</code></pre>
   <section id="result" hidden aria-labelledby="result-head">
     <p class="kicker">사용자 제공 일봉 · 가격 출처 미검증</p><h2 id="result-head" tabindex="-1">일봉 분석 결과</h2>
     <p id="identity"></p><dl class="facts" id="dates"></dl><p id="notices" class="note"></p>
+    <div id="candles" class="ohlc" hidden></div>
     <h3>종가 추이</h3><p id="price-empty" class="muted"></p>
     <figure id="chart" hidden><figcaption id="chart-caption"></figcaption><svg viewBox="0 0 640 160" preserveAspectRatio="none" role="img" aria-labelledby="plot-title plot-desc"><title id="plot-title">거래일별 종가 선 그래프</title><desc id="plot-desc"></desc><polyline id="line" points="" fill="none" vector-effect="non-scaling-stroke"/></svg><div class="axis" aria-hidden="true"><span id="from"></span><span id="to"></span></div></figure>
     <dl class="facts" id="prices"></dl>
+    <div id="metrics"><h3>마지막 확정 봉의 기술 지표</h3><p class="muted">이동평균 옆 백분율은 종가가 평균보다 얼마나 높거나 낮은지 나타냅니다. 거래량은 기준 봉을 뺀 직전 20봉 평균과 비교합니다. RSI는 상승 확률이 아닙니다.</p><dl class="facts" id="daily-readings"></dl></div>
     <h3>EMA 눌림목 매수와 단순 보유</h3><p id="study-note"></p><dl class="facts" id="study"></dl>
     <details><summary>어떤 규칙으로 계산하나요?</summary>
+      <p>원주가에서 한 봉의 시가가 직전 종가의 1.5배 이상 또는 2/3 이하이면 가격이 끊긴 원인을 확인할 수 없어 모의 성과 비교를 보류합니다. 이 규칙이 모든 기업행동을 검출하지는 않습니다.</p>
       <p>20일 지수이동평균(EMA)이 10봉 전보다 높고 저가가 20일 EMA에 닿거나 그 아래일 때, 종가가 시가와 20일·50일 EMA를 모두 웃돌면 매수 신호입니다. 보유 중 종가가 50일 EMA 아래면 매도 신호입니다.</p>
       <p>첫 49봉은 지표 준비에만 사용합니다. 50번째 봉 종가부터 판단해 다음 거래일 시가에 체결합니다. 비교 대상은 같은 기간 첫 체결 가능 시가에 매수한 뒤 보유합니다. 양쪽에 같은 편도 수수료와 슬리피지를 적용합니다. 입력한 매도 거래세는 매도 체결대금에서만 공제합니다. 단순 보유와 전략의 마지막 미청산분은 팔지 않고 종가로 평가하므로 매도 비용·거래세가 없습니다.</p>
       <p>매수만 하며 소수 단위 전액 투자를 가정합니다. 입력한 거래세 외 세금이나 환전·이자·호가 잔량은 반영하지 않습니다. 배당은 따로 더하지 않으며, 분할·배당 등이 가격에 반영됐는지는 제공처의 기준에 따릅니다. 별도 기간으로 검증한 결과나 실제 투자 실적이 아닙니다.</p>

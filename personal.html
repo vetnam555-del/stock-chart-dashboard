@@ -11,7 +11,7 @@
 </head>
 <body><main>
   <nav aria-label="분석 화면 이동"><a id="back" href="./">종목 차트로</a><a id="csv" href="./csv.html">내 일봉 파일로 분석</a></nav>
-  <header><p class="eyebrow">개인용 일봉 분석</p><h1 id="heading">종목 확인 중</h1><p class="intro" id="intro">조회한 종목과 같은 일봉만 사용합니다. 장중 가격이나 실시간 신호는 제공하지 않습니다.</p></header>
+  <header><p class="eyebrow">개인용 일봉 분석</p><h1 id="heading">종목 확인 중</h1><p class="intro" id="intro">조회한 종목의 확정 일봉으로 캔들과 거래량을 그립니다. 장중 가격이나 실시간 신호는 제공하지 않습니다.</p></header>
   <section id="access" hidden aria-labelledby="access-head"><h2 id="access-head">개인 키로 일봉 받기</h2>
     <p id="provider-info"></p><p><a id="provider-link" href="https://www.data.go.kr/data/15094808/openapi.do" target="_blank" rel="noopener noreferrer">공급처와 이용 조건 확인 (새 창)</a></p>
     <form id="key-form" autocomplete="off">
@@ -25,8 +25,10 @@
   <p id="status" role="status"></p><p id="error" role="alert"></p><noscript>종목을 확인하고 일봉을 분석하려면 자바스크립트를 켜 주세요. 자바스크립트 없이는 인증키를 받지 않습니다.</noscript>
   <section id="results" hidden aria-labelledby="result-head">
     <p class="eyebrow">확정 일봉 기준</p><h2 id="result-head" tabindex="-1">분석 결과</h2><p id="asof" class="asof"></p><dl id="facts" class="facts"></dl>
+    <div id="candles" class="ohlc" hidden></div>
     <h3>종가 추이</h3><figure id="figure" hidden><figcaption id="caption"></figcaption><svg viewBox="0 0 640 160" preserveAspectRatio="none" role="img" aria-labelledby="plot-title plot-desc"><title id="plot-title">거래일별 종가</title><desc id="plot-desc"></desc><polyline id="line" fill="none" points="" vector-effect="non-scaling-stroke"/></svg><div class="axis" aria-hidden="true"><span id="from"></span><span id="to"></span></div></figure><p id="onebar" class="muted"></p>
     <h3>최근 일봉</h3><div class="table-box" tabindex="0" role="region" aria-label="최근 일봉 표, 좁은 화면에서 가로 스크롤"><table><caption id="table-caption"></caption><thead><tr><th scope="col">거래일</th><th scope="col">시가</th><th scope="col">고가</th><th scope="col">저가</th><th scope="col">종가</th><th scope="col">거래량(주)</th></tr></thead><tbody id="daily"></tbody></table></div><p id="notes" class="muted"></p>
+    <div id="metrics"><h3>마지막 확정 봉의 기술 지표</h3><p class="muted">이동평균 옆 백분율은 종가가 평균보다 얼마나 높거나 낮은지 나타냅니다. 거래량은 기준 봉을 뺀 직전 20봉 평균과 비교합니다. RSI는 상승 확률이 아닙니다.</p><dl class="facts" id="daily-readings"></dl></div>
     <h3>EMA 눌림목 전략과 단순 보유</h3>
     <form id="cost-form" autocomplete="off"><div class="costs">
       <label>편도 수수료 (%)<input id="fee" type="number" value="0.05" min="0" max="5" step="0.01" inputmode="decimal" required></label>

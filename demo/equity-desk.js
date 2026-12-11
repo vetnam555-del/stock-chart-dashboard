@@ -1,10 +1,19 @@
 import { EQUITIES, searchEquities } from './equity-catalog.js';
-import { deskRoute, deskHash, deskEquity, csvFor, personalFor, tvPage, queryView, stripView } from './equity-routes.js';
+import { deskRoute, deskHash, deskEquity, csvFor, deskCsvFor, deskPanelHeight, personalFor, tvPage, queryView, stripView } from './equity-routes.js';
 const $=id=>document.getElementById(id), q=$('eq-query'), matches=$('eq-matches'), msg=$('eq-msg');
 const el=(tag,text,cls)=>{const x=document.createElement(tag);if(text)x.textContent=text;if(cls)x.className=cls;return x;};
 const link=(text,href,cls,offsite=false)=>{const a=el('a',text,cls);a.href=href;if(offsite){a.target='_blank';a.rel='noopener noreferrer';}return a;};
 const group=(...items)=>{const x=el('div',null,'act-row');x.append(...items);return x;};
-let current=null, view='chart', list=[], marked=-1;
+let current=null, view='chart', list=[], marked=-1, dailyFrame=null;
+// 단일 자사 분석 프레임. 파일이나 가격은 부모 문서로 보내지 않는다.
+window.addEventListener('message',event=>{if(!dailyFrame||event.origin!==location.origin||event.source!==dailyFrame.contentWindow)return;const h=deskPanelHeight(event.data);if(h!==null&&dailyFrame.height!==String(h))dailyFrame.height=String(h);});
+function rawFileGuide(e){
+  const g=el('details',null,'file-guide');g.append(el('summary',e.name+' 일봉 파일 준비 방법'));
+  if(e.market==='KR'){g.append(el('p','KRX 개별종목 시세 추이에서 '+e.ticker+' 종목명과 조회 기간을 확인하고, 원·주 단위로 CSV를 내려받으세요. 로그인이 필요할 수 있습니다. 조회할 때 선택한 수정주가 적용 여부를 아래 가격 기준에 맞춰 주세요.'),link('KRX 개별종목 시세 추이 열기','https://data.krx.co.kr/contents/MDC/MDI/mdiLoader/index.cmd?menuId=MDC0201020103','source-link',true));}
+  else g.append(el('p','증권사 등 이용 권한이 있는 제공처에서 '+e.ticker+'의 날짜·시가·고가·저가·종가·거래량을 내보내세요. 가격 보정 여부를 확인하고, 날짜별 제목 행을 포함한 표를 붙여넣어도 됩니다.'));
+  g.append(el('p','최근 80개 확정 봉까지 캔들로 표시합니다. EMA 전략 비교는 최소 51개 확정 봉이 필요합니다. 날짜와 종목을 확인하고 계좌·체결 내역은 넣지 마세요.'));return g;
+}
+function inlineDaily(e){const f=el('iframe');f.className='daily-frame';f.title=e.name+' 내 일봉 분석';f.setAttribute('height','830');f.referrerPolicy='no-referrer';f.src=deskCsvFor(e,theme());dailyFrame=f;$('embed-host').replaceChildren(f);}
 $('coverage').textContent=`(국내 ${EQUITIES.filter(e=>e.market==='KR').length} · 미국 ${EQUITIES.filter(e=>e.market==='US').length})`;
 const favKey='stockdesk:watch:v1';let favorites=[];try{const f=JSON.parse(localStorage.getItem(favKey)||'[]');if(Array.isArray(f))favorites=[...new Set(f.filter(s=>typeof s==='string'&&(deskEquity(s)?.routeKey||deskEquity(s)?.symbol)===s))].slice(0,30);}catch{/* storage unavailable */}
 const updateStars=()=>{if(!current)return;const set=favorites.includes(current.routeKey||current.symbol);$('star').setAttribute('aria-pressed',String(set));$('star').textContent=set?'관심 해제':'관심 등록';const bar=$('favorites');bar.replaceChildren();bar.hidden=!favorites.length;if(favorites.length){bar.append(el('span','관심 종목'));for(const sym of favorites)bar.append(link(deskEquity(sym).name,deskHash(sym)));}};
@@ -16,28 +25,27 @@ function find(){closeList();msg.textContent='';const term=stripView(q.value);if(
 q.addEventListener('input',find);q.addEventListener('focus',find);q.addEventListener('blur',closeList);q.addEventListener('keydown',e=>{if(e.isComposing||e.keyCode===229)return;if(e.key==='Escape'){closeList();msg.textContent='';return;}if(!list.length&&e.key==='Enter')find();if(!list.length)return;if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();marked=marked<0?(e.key==='ArrowDown'?0:list.length-1):(marked+(e.key==='ArrowDown'?1:-1)+list.length)%list.length;paintMarked();}else if(e.key==='Enter'&&marked>=0){e.preventDefault();choose(list[marked]);}});
 document.addEventListener('keydown',e=>{if(e.key==='/'&&!e.ctrlKey&&!e.altKey&&!e.metaKey&&!['INPUT','TEXTAREA','SELECT'].includes(document.activeElement?.tagName)){e.preventDefault();q.focus();}});
 document.querySelector('.skip').addEventListener('click',ev=>{ev.preventDefault();const main=$('desk-main');main.tabIndex=-1;main.focus();});
-const theme=()=>document.documentElement.dataset.theme==='light'?'light':'dark';function themeLabel(){$('theme').textContent=theme()==='dark'?'밝은 화면':'어두운 화면';}themeLabel();$('theme').addEventListener('click',()=>{const t=theme()==='light'?'dark':'light';document.documentElement.dataset.theme=t;try{localStorage.setItem('sd:theme',JSON.stringify(t));}catch{}themeLabel();if(current)render();});
+const theme=()=>document.documentElement.dataset.theme==='light'?'light':'dark';function themeLabel(){$('theme').textContent=theme()==='dark'?'밝은 화면':'어두운 화면';}themeLabel();$('theme').addEventListener('click',()=>{const t=theme()==='light'?'dark':'light';document.documentElement.dataset.theme=t;try{localStorage.setItem('sd:theme',JSON.stringify(t));}catch{}themeLabel();if(dailyFrame?.contentWindow)dailyFrame.contentWindow.postMessage({type:'stockdesk:local-theme:v1',theme:t},location.origin);else if(current)render();});
 function embedded(src,title,kind){const f=el('iframe');f.className='market-frame '+kind;f.title=title;f.referrerPolicy='strict-origin-when-cross-origin';f.src=src;f.allowFullscreen=true;$('embed-host').replaceChildren(f);}
-function feature(title,text){const box=el('div',null,'hub-fallback');box.append(el('h3',title),el('p',text));return box;}
 function widget(e,type){embedded('market-widget.html?symbol='+encodeURIComponent(e.routeKey||e.symbol)+'&view='+type+'&theme='+theme(),e.name+(type==='technical'?' 기술적 분석':' 시세 차트'),type);}
 function screen(e,v){const kr=e.market==='KR', isTech=v==='technical', study=v==='backtest', labels={chart:'시세 차트',technical:'기술적 분석',backtest:'일봉 백테스트'};
   $('company').textContent=e.name;$('exchange').textContent=(kr?'국내 주식':'미국 주식')+' / '+(kr?(e.symbol.endsWith('.KQ')?'코스닥':'코스피'):e.exchange);$('identifier').textContent=e.symbol+' · '+(kr?'KRW (원)':'USD (달러)')+(e.unverified?' · 직접 입력한 코드 (상장·이름 미확인)':'');document.title=e.name+' · '+labels[v]+' | 주식 차트 분석 대시보드';
   for(const k of Object.keys(labels)){const a=$('tab-'+k);a.href=deskHash(e.routeKey||e.symbol,k);if(k===v)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current');}
-  $('panel-title').textContent=e.name+' '+labels[v];const src=$('primary-source');src.href=tvPage(e,isTech);src.textContent='TradingView에서 보기';src.hidden=study;const host=$('embed-host'), actions=$('actions'),notice=$('widget-notice');notice.hidden=true;notice.textContent='';actions.replaceChildren();host.replaceChildren();$('methods').replaceChildren();
-  const csv=link('내 일봉 파일·표 분석',csvFor(e),'desk-action'+(!kr?' primary':''));const own=link('금융위 개인 키로 일봉 불러오기',personalFor(e),'desk-action primary');
-  if(study){$('panel-caption').textContent='선택한 종목의 확정 일봉으로 EMA 눌림목 전략과 같은 기간 단순 보유 결과를 비교합니다.';host.append(feature('분석에 쓸 일봉을 선택하세요',kr?'본인의 금융위 승인 키로 조회하거나, 이용 권한이 있는 증권사 일봉을 넣으세요.':'증권사에서 받은 일봉 파일을 선택하거나 표를 붙여넣으세요. 통화와 가격 보정 기준을 확인한 뒤 계산합니다.'));actions.append(group(...(kr?[own,csv]:[csv])));}
+  dailyFrame=null;$('panel-title').textContent=e.name+' '+labels[v];const src=$('primary-source');src.href=tvPage(e,isTech);src.textContent='TradingView에서 보기';src.hidden=study;const host=$('embed-host'), actions=$('actions'),notice=$('widget-notice');notice.hidden=true;notice.textContent='';actions.replaceChildren();host.replaceChildren();$('methods').replaceChildren();
+  const csv=link('파일·표 전용 화면',csvFor(e),'desk-action');const own=link('금융위 개인 키로 일봉 불러오기',personalFor(e),'desk-action');
+  if(study){$('panel-caption').textContent='이 화면에서 한 종목의 CSV를 열거나 엑셀 표를 붙여넣으세요. 캔들·거래량, 기술 지표와 비용 적용 백테스트를 함께 봅니다. 파일과 표는 전송·저장하지 않으며 종목이나 탭을 바꾸면 지워집니다.';$('methods').append(group(...(kr?[csv,own]:[csv])),rawFileGuide(e));inlineDaily(e);}
   else if(isTech){$('panel-caption').textContent='선택 종목의 이동평균과 오실레이터를 TradingView가 요약합니다. 매수·매도 표시는 지표 의견이며 상승 확률이 아닙니다.';widget(e,'technical');notice.hidden=false;notice.textContent='TradingView 제공. 기본은 일봉 기준입니다. 위젯이 주기를 지원하면 바꿔 볼 수 있습니다.';}
   else if(!kr){$('panel-caption').textContent='TradingView 제공 캔들 차트입니다. 차트의 거래소·통화·시세 지연 표시를 확인하세요.';widget(e,'chart');notice.hidden=false;notice.textContent='미국 거래소 전체를 합친 실시간 통합 시세가 아닙니다. 표시 가격과 지연은 공급 시장에 따라 다릅니다.';}
-  else {krChart(e,host,actions,src,own,csv,notice);}
+  else {krChart(e,actions,src,own,notice);}
   if(!study&&(isTech||!kr)){const a=group(link('이 종목 백테스트',deskHash(e.routeKey||e.symbol,'backtest'),'desk-action'),link('내 일봉 직접 분석',csvFor(e),'desk-action'));actions.append(a);}
   $('source-note').textContent='제공처별로 가격 범위와 갱신 시간이 다릅니다. 자료가 없으면 다른 종목의 값이나 예시 점수로 대체하지 않습니다. 위젯 데이터는 백테스트에 사용하지 않습니다.';updateStars();}
-function krChart(e,host,actions,src,own,csv,notice){
+function krChart(e,actions,src,own,notice){
   $('panel-title').textContent=e.name+' 가격 차트와 기술 요약';
-  $('panel-caption').textContent='국내 가격 차트는 증권사 일봉이나 본인 금융위 키로 이 사이트에서 그립니다. 키나 파일 없이 볼 수 있는 기술 요약은 아래에 있습니다.';
+  $('panel-caption').textContent='파일 없이 국내 가격 캔들을 보려면 Npay 증권을 여세요. 이 사이트에서는 내 일봉으로 캔들·거래량과 백테스트를 함께 볼 수 있습니다. 아래 기술 요약은 파일 없이 열립니다.';
   src.textContent='Npay 증권에서 캔들 보기 (새 창)';src.href='https://m.stock.naver.com/fchart/domestic/stock/'+encodeURIComponent(e.ticker);
-  const sub=el('h3','키 없이 보는 기술적 분석','inline-head');$('methods').append(group(own,csv,link('KRX에서 내 일봉 받기','https://data.krx.co.kr/contents/MDC/MDI/mdiLoader/index.cmd?menuId=MDC0201020103','desk-action',true)),sub);
+  const sub=el('h3','키 없이 보는 기술적 분석','inline-head');$('methods').append(group(link('내 일봉으로 캔들·백테스트',deskHash(e.routeKey||e.symbol,'backtest'),'desk-action primary'),own,link('KRX에서 내 일봉 받기','https://data.krx.co.kr/contents/MDC/MDI/mdiLoader/index.cmd?menuId=MDC0201020103','desk-action',true)),sub);
   widget(e,'technical');notice.hidden=false;notice.textContent='TradingView가 표시하는 일봉 기준 지표 의견입니다. 가격 캔들·상승 확률·투자 권유가 아닙니다.';
   actions.append(group(link('이 종목 백테스트',deskHash(e.routeKey||e.symbol,'backtest'),'desk-action')));
 }
-function render(){closeList();msg.textContent='';const r=deskRoute(location.hash,location.pathname.endsWith('/stocks.html'));if(r.legacy){location.replace('workspace.html'+location.hash);return;}current=r.equity||null;view=r.view||'chart';$('selection').hidden=!current;$('missing').hidden=!!current;if(!current){$('embed-host').replaceChildren();document.title='종목 확인 | 주식 차트 분석 대시보드';$('missing-reason').textContent=r.term?`‘${r.term}’에 해당하는 공개 주식 화면이 없습니다. 종목명이나 코드를 다시 검색해 주세요.`:'주소가 잘못되었거나 지원하지 않는 화면입니다. 종목을 다시 검색해 주세요.';return;}screen(current,view);}
+function render(){closeList();msg.textContent='';const r=deskRoute(location.hash,location.pathname.endsWith('/stocks.html'));if(r.legacy){location.replace('workspace.html'+location.hash);return;}current=r.equity||null;view=r.view||'chart';$('selection').hidden=!current;$('missing').hidden=!!current;if(!current){dailyFrame=null;$('embed-host').replaceChildren();document.title='종목 확인 | 주식 차트 분석 대시보드';$('missing-reason').textContent=r.term?`‘${r.term}’에 해당하는 공개 주식 화면이 없습니다. 종목명이나 코드를 다시 검색해 주세요.`:'주소가 잘못되었거나 지원하지 않는 화면입니다. 종목을 다시 검색해 주세요.';return;}screen(current,view);}
 window.addEventListener('hashchange',render);render();
