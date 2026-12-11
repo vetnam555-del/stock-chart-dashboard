@@ -1,5 +1,5 @@
 // jsc -m tests/pricecsv.mjs 또는 node tests/pricecsv.mjs. 아래 수치는 검산 전용, 화면에는 쓰지 않는다.
-import { analyzePriceCsv as analyze, checkSize, closePlot, MAX_BARS, MAX_BYTES, marketDays, MIN_STRATEGY_BARS, parsePriceCsv as parse } from '../web/js/lib/pricecsv.js';
+import { analyzePriceCsv as analyze, checkSize, closePlot, decodePriceBytes, MAX_BARS, MAX_BYTES, marketDays, MIN_STRATEGY_BARS, parsePriceCsv as parse } from '../web/js/lib/pricecsv.js';
 const out = typeof print === 'function' ? print : console.log, bad = []; let pass = 0;
 const ok = (name, v) => { if (v) pass++; else bad.push(name); };
 const throws = (name, fn, pat) => { try { fn(); bad.push(name + ' (통과하면 안 됨)'); } catch (e) { ok(name + ': ' + e.message, pat.test(e.message)); } };
@@ -26,7 +26,23 @@ throws('문자열을 HTML로 해석하지 않을 종목 정책',()=>parse(head+'
 throws('일자 표기만 다른 중복',()=>parse(head+'\n'+line+'\n'+line.replace(d,'20240229')),/3행.*중복/);
 throws('겹치는 열 별칭',()=>parse(head+',날짜\n'+line+','+d),/1행.*두 번/);
 throws('필수 열 누락',()=>parse(head.replace(',close','')+'\n'+line),/필수 열 close/);
-throws('수정종가를 모르고 섞지 않음',()=>parse(head+',Adj Close\n'+line+',105'),/1행.*수정종가/);
+const usHeader='Date,Open,High,Low,Close,Adj Close,Volume';
+const us=(c,adj, day=d)=>[day,c,c,c,c,adj,10].join(',');
+const us2=parse(usHeader+'\n'+us('100','90')+'\n'+us('105','95','2024-03-01'));
+ok('미국 원주가 OHLC는 Adj Close와 분리',us2.hasAdj && us2.adjConflict===2 && us2.rows[0].close===100 && !('adjClose' in us2.rows[0]) && near(study(us2).change,.05));
+throws('수정종가를 모르고 섞지 않음',()=>study(us2,{basis:'adjusted'}),/2행.*Adj Close/);
+const same=parse(usHeader+'\n'+us('1000','"01,000.0000000000"')); ok('표시 형식만 다른 수정종가',same.adjConflict===0 && study(same,{basis:'adjusted'}).rows[0].close===1000);
+for(const adj of ['', 'null', '"10,00"','1001', '0']) { const x=parse(usHeader+'\n'+us('1000',adj)); ok('원주가에서 별도 열은 항상 미사용 '+adj,study(x).rows[0].close===1000); throws('수정 선언에서 비어 있거나 일치하지 않는 수정종가 '+adj,()=>study(x,{basis:'adjusted'}),/2행.*Adj Close/); }
+throws('수정종가가 종가 필수 열을 대신하지 않음',()=>parse(usHeader.replace(',Close','')+'\n'+line),/필수 열 close/);
+throws('종가·수정종가의 부동소수점 반올림 전 차이 검출',()=>study(parse(usHeader+'\n'+us('999999999999.10000001','999999999999.10000002')),{basis:'adjusted'}),/2행.*Adj Close/);
+throws('오늘 봉도 수정 선언 불일치 검사',()=>study(parse(usHeader+'\n'+us('100','100')+'\n'+us('101','100','2026-03-09')),{basis:'adjusted'}),/3행.*Adj Close/);
+const extras=parse(head+',대비,등락률(%),거래대금(원),종목코드\n'+line+',-2,-1.8%,"10,000",005930');
+ok('국내 이름을 명시한 부가 열만 제거',extras.symbol==='005930' && extras.ignored.join(',')==='대비,등락률(%),거래대금(원)' && !('change' in extras.rows[0]) && extras.rows[0].close===102);
+for(const col of ['계좌번호','체결가','잔고','종목명','ISIN','market','조정시가']) throws('민감·추가 식별 열은 차단 '+col,()=>parse(head+','+col+'\n'+line+',VAL'),/1행.*지원하지 않는 열/);
+throws('같은 의미의 무시 열 중복 거부',()=>parse(head+',전일대비,대비\n'+line+',1,1'),/두 번/);
+throws('별도 종가 중복 거부',()=>parse(head+',Adj Close,수정종가\n'+line+',100,100'),/두 번/);
+throws('부가 열이 있어도 혼합 symbol 거부',()=>parse(head+',거래대금,종목코드\n'+line+',1000,005930\n'+line.replace(d,'2024-03-01')+',2000,000660'),/3행.*여러 종목/);
+throws('부가 열이 있어도 빈 필수 가격은 거부',()=>parse(head+',대비\n'+replace(4,'')+',+1'),/2행.*close/);
 throws('마지막 값 없음',()=>one(line.slice(0,-3)),/2행.*열 개수/);
 throws('따옴표 없는 천 단위 쉼표',()=>one(line+',000'),/2행.*열 개수/);
 throws('깨진 따옴표',()=>one(replace(5,'"1,000')), /2행.*따옴표/);
@@ -69,4 +85,38 @@ ok('비용 한도·기본 비용',study(path,{feePct:5}).feeBps===500 && study(p
 ok('0 거래량이면 가격은 표시하고 체결 가정 안 함',!study(make(51,i=>i===30?'100,100,100,100,0':flat())).study);
 const weekly=parse([head,...Array.from({length:52},(_,i)=>`${dt(i*10)},${flat()}`)].join('\n')); ok('불연속 봉·긴 공백 탐지',!study(weekly).study && study(weekly).gap.days===10);
 const dated=parse(head+'\n'+line+'\n'+line.replace(d,'2026-03-09')); ok('파일 기준일과 분석 기준일 분리',study(dated).lastFileDate==='2026-03-09' && study(dated).rows[0].date===d && study(dated).excluded===1);
+const taxed=study(make(52,candle),{feePct:0.1,slipPct:0.2,taxPct:.25});
+ok('입력 매도 거래세는 매도 체결금액에서만 차감',taxed.taxBps===25 && near(taxed.study.ret,90*(1-.002)*(1-.001-.0025)/(110*(1+.002)*(1+.001))-1));
+ok('단순 보유는 끝에 팔지 않아 매도세 미공제',near(taxed.study.hold,r.hold));
+ok('미청산 전략도 매도세 미공제',near(study(make(51,candle),{feePct:0,slipPct:0,taxPct:5}).study.ret,partial.ret));
+ok('통화별 세금 추정 없음·기본 0%',study(path,{currency:'KRW'}).taxBps===0 && study(path,{currency:'USD'}).taxBps===0);
+ok('매도세 소수 넷째 자리와 상한',study(path,{taxPct:'0.0001'}).taxBps===.01 && study(path,{taxPct:'5.0000'}).taxBps===500);
+for(const x of ['',-1,'0.00001',5.0001,'Infinity','NaN']) throws('잘못된 매도세 '+x,()=>study(path,{taxPct:x}),/거래세/);
+
+const u8=(...a)=>Uint8Array.from(a), hex=(s)=>Uint8Array.from(s.match(/../g),x=>parseInt(x,16));
+for(const [bytes,bom] of [[u8(255,254,97,0),'16'],[u8(254,255,0,97),'16'],[u8(255,254,0,0),'32'],[u8(0,0,254,255),'32']]) throws('미지원 UTF-'+bom+' BOM',()=>decodePriceBytes(bytes),new RegExp('UTF-'+bom+' BOM'));
+throws('두 바이트에서 잘린 UTF-8 BOM',()=>decodePriceBytes(u8(0xef,0xbb)),/BOM.*잘렸/);
+throws('BOM 없는 UTF-16/바이너리 거부',()=>decodePriceBytes(u8(0,65,0,66)),/NUL/);
+throws('엄격한 인코딩 미지원 명시',()=>decodePriceBytes(u8(65),null),/지원하지 않습니다/);
+throws('읽기 전·후 바이트 크기 제한',()=>decodePriceBytes(new Uint8Array(MAX_BYTES+1)),/2 MiB/);
+if (typeof TextDecoder==='function') { // 브라우저·Node 실제 디코더. macOS jsc 셸에는 이 Web API가 없다.
+  const calls=[]; class Spy extends TextDecoder { constructor(label,opts){super(label,opts);calls.push([label,opts.fatal]);} }
+  const txt=new TextEncoder().encode('일자,종목코드');
+  const utf=decodePriceBytes(txt,Spy); ok('정상 UTF-8에 CP949 재시도 없음',utf.encoding==='UTF-8' && utf.text==='일자,종목코드' && calls.length===1 && calls[0][1]);
+  ok('겹치는 바이트는 UTF-8 우선',decodePriceBytes(u8(0xc2,0xa2)).text==='¢');
+  const bom=decodePriceBytes(u8(0xef,0xbb,0xbf,...txt)); ok('UTF-8 BOM 표시·한 번만 제거',bom.text===utf.text && bom.encoding==='UTF-8 (BOM)');
+  calls.length=0; throws('UTF-8 BOM+CP949 본문 손상 시 재해석 금지',()=>decodePriceBytes(u8(0xef,0xbb,0xbf,0xc7,0xd1),Spy),/BOM.*손상/);
+  ok('BOM을 따른 실패시 CP949 열지 않음',calls.length===1 && calls[0][0]==='utf-8');
+  throws('중복 UTF-8 BOM 거부',()=>decodePriceBytes(u8(0xef,0xbb,0xbf,0xef,0xbb,0xbf,65)),/중복 BOM/);
+  throws('이미 대체문자로 저장된 UTF-8 거부',()=>decodePriceBytes(u8(0xef,0xbf,0xbd)),/대체 문자/);
+  // iconv -f utf-8 -t cp949: 일자,시가,고가,저가,종가,거래량,대비,등락률,거래대금,종목코드
+  const win=hex('c0cfc0da2cbdc3b0a12cb0edb0a12cc0fab0a12cc1beb0a12cb0c5b7a1b7ae2cb4ebbaf12cb5eeb6f4b7fc2cb0c5b7a1b4ebb1dd2cc1beb8f1c4dab5e50a');
+  calls.length=0; const ko=decodePriceBytes(u8(...win,...new TextEncoder().encode(line+',+2,+2.00%,"1,020",005930')),Spy), kp=parse(ko.text);
+  ok('국내 CP949 실바이트·열 보호·인코딩 표시',ko.encoding==='CP949 (EUC-KR)' && kp.symbol==='005930' && kp.rows[0].close===102 && kp.ignored.length===3);
+  ok('UTF-8 엄격 실패 후 CP949 엄격 해독',JSON.stringify(calls)===JSON.stringify([['utf-8',true],['euc-kr',true]]));
+  ok('CP949 확장 한글과 ASCII 혼합',decodePriceBytes(u8(65,0x81,0x41,66,0xc6,0x52)).text==='A갂B힣');
+  for (const b of [[0x81],[0x80],[0xff],[0xc7,0x41],[0x81,0x40],[0xc6,0x53],[0xa1,0xff]]) throws('잘못된 CP949 바이트 '+b,()=>decodePriceBytes(u8(...b)),/손상/);
+  class NoKr extends TextDecoder { constructor(label,opts){if(label==='euc-kr')throw new Error('no codec');super(label,opts);} }
+  throws('CP949 디코더 미지원 명시',()=>decodePriceBytes(win,NoKr),/CP949.*지원하지 않습니다/);
+}
 out(`검산 결과: 통과 ${pass}건, 실패 ${bad.length}건`); for(const name of bad) out('  실패: '+name); if(bad.length) throw new Error('CSV 경계값 검산 실패');
