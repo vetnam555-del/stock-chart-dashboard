@@ -5,7 +5,7 @@ import { getSecFacts, isUsListed } from '../data/api.js';
 import { dataGaps, secCompare, riskSpan, betaSpan } from '../lib/analysis.js';
 import { splitBar, barList } from '../ui/plots.js';
 import { checkItem, more, symbolTitle, shareBasisText, hold, refetch, freshLine, keepOpen, stopText } from './common.js';
-import { loadAnalysis, loadEvidence, fillEvidence, lensTag, evidenceRow, barNote, debateNotes, riskNames } from './evidence.js';
+import { loadAnalysis, loadEvidence, fillEvidence, lensTag, evidenceRow, barNote, debateNotes, riskNames, scoreScopeText, exampleComparison } from './evidence.js';
 
 const ERR_NAME = { fund: '재무제표', news: '뉴스', bench: '비교 지수', vix: 'VIX' };
 // 받지 못한 것(요청 실패)과 값이 비어 있는 것을 나눠 적는다.
@@ -21,12 +21,12 @@ function summaryText(a, S) {
   return [
     `[${S.name} ${S.symbol}] ${fmt.date(last, b.gmtoffset)} ${a.live.open ? '현재가(장중)' : '종가'} ${fmt.price(b.c[b.c.length - 1], b.currency)} ${b.currency} 기준`,
     `${fmt.at(a.at / 1000)}에 받은 값`,
-    barNote(a), ...debateNotes(a).map((x) => `주의: ${x}`),
+    scoreScopeText(a), barNote(a), ...debateNotes(a).map((x) => `주의: ${x}`),
     `집계: ${d.verdict} · ${isNum(d.bullShare) ? `강세 근거 ${fmt.pct(d.bullShare, 0)} 대 약세 근거 ${fmt.pct(1 - d.bullShare, 0)}` : '강세·약세 비율은 내지 않음'} (가중치 기준, 확인한 근거 ${d.known}개 / 전체 ${d.total}개${d.failed ? `, 받지 못한 항목 ${d.failed}개` : ''})`,
     '', '강세 쪽 근거', ...d.bull.slice(0, 6).map(line), '', '약세 쪽 근거', ...d.bear.slice(0, 6).map(line), '',
     a.stop ? '위험: 오래 거래되지 않아 내지 않음' : `위험: ${[isNum(rk.vol) ? `연 변동성 ${fmt.pct(rk.vol, 0)}(${rk.level})` : `연 변동성 없음(${rk.volWhy})`, `${w.mdd} ${fmt.pct(rk.mdd, 0)}`, isNum(rk.var95) ? `하루 VaR 95% ${fmt.pct(rk.var95, 1)}` : '', `${w.high} ${fmt.spct(rk.fromHigh, 0)}${a.live.open ? '(지금 값)' : ''}`, isNum(rk.beta) ? `베타 ${fmt.num(rk.beta, 2)}(${w.beta})` : ''].filter(Boolean).join(', ')}`,
     '', ...(gaps.length ? gaps : ['빠진 자료 없음']),
-    '', '쓴 자료', ...a.lenses.filter((L) => L.items.some((i) => i.why !== 'fail')).map((L) => `- ${L.name}: ${[L.source, L.asOf, L.checked].filter(Boolean).join(' · ')}`), `- 위험: 시세(Yahoo Finance)${rk.benchName ? `, 비교 지수 ${rk.benchName}` : ''}`,
+    '', '쓴 자료', ...a.lenses.filter((L) => L.items.some((i) => i.why !== 'fail')).map((L) => `- ${L.name}: ${[L.source, L.asOf, L.checked].filter(Boolean).join(' · ')}`), `- 위험: ${(a.scope && b.source) || '시세(Yahoo Finance)'}${rk.benchName ? `, 비교 지수 ${rk.benchName}` : ''}`,
     '', '※ 정해진 규칙으로 지표를 세어 모은 것이며 사람이나 AI의 의견이 아닙니다. 투자 권유가 아닙니다.',
   ].filter((x) => x !== null).join('\n');
 }
@@ -59,11 +59,12 @@ export default {
           (gaps.length ? gaps : ['빠진 자료 없음']).map((x) => h('div', null, x)), h('div', null, `방향을 매기지 않은 항목 ${d.total - d.known}개`)));
       return [a.stop ? warn(stopText(a)) : null, h('div', { class: 'grid g3' },
         card(h('div', { class: 'row', style: { width: '100%' } }, h('h3', null, '근거 집계'), h('span', { class: 'grow' }), button('요약 복사', () => copyText(text), 'xs ghost'), button('내려받기', () => download(`${S.symbol}_근거요약.txt`, text), 'xs ghost')),
+          scoreScopeText(a) ? h('p', { class: 'note' }, scoreScopeText(a)) : null,
           isNum(d.bullShare) ? splitBar(d.bullShare, { left: '강세 근거', right: '약세 근거' }) : null,
           h('div', { class: 'row' }, h('span', { class: 'big' }, d.verdict), h('span', { class: 'muted' }, `가중치 합 ${fmt.num(d.bullWeight, 1)} 대 ${fmt.num(d.bearWeight, 1)}`)),
-          h('div', { class: 'stats' }, stat('확인한 근거', `${d.known} / ${d.total}`, `자료 충실도 ${fmt.pct(d.coverage, 0)}${d.failed ? ` · 받지 못한 항목 ${d.failed}개` : ''}`), isNum(d.agreement) ? stat('한쪽 쏠림', fmt.pct(d.agreement, 0), '0%는 팽팽, 100%는 한쪽뿐') : null),
+          h('div', { class: 'stats' }, stat('확인한 근거', `${d.known} / ${d.total}`, `${a.scope ? '확인 대상 중' : '자료 충실도'} ${fmt.pct(d.coverage, 0)}${d.failed ? ` · 받지 못한 항목 ${d.failed}개` : ''}`), isNum(d.agreement) ? stat('한쪽 쏠림', fmt.pct(d.agreement, 0), '0%는 팽팽, 100%는 한쪽뿐') : null),
           h('div', { class: 'pill-list' }, d.byLens.map(lensTag)), debateNotes(a).slice(a.stop ? 1 : 0).map((x) => warn(x)), barNote(a) ? note(barNote(a)) : null,
-          note('65% 이상이면 "강세 근거 우세", 35% 이하면 "약세 근거 우세", 그 사이는 "혼조"로 적습니다. 근거마다 정해 둔 가중치를 더한 비율이며 오를 확률이 아닙니다.')),
+          note('65% 이상이면 "강세 근거 우세", 35% 이하면 "약세 근거 우세", 그 사이는 "혼조"로 적습니다. 근거마다 정해 둔 가중치를 더한 비율이며 오를 확률이 아닙니다.'), exampleComparison(a)),
         card('세 단계로 읽기', steps, note('여러 AI가 토론하는 방식 대신, 같은 순서(주장 → 반론 → 위험 점검)를 정해진 규칙으로 채웠습니다. 문장을 지어내지 않고 계산된 값만 보여 줍니다.')),
         card(h('div', { class: 'row', style: { width: '100%' } }, h('h3', null, '위험'), h('span', { class: 'grow' }), more(ctx, 'performance')),
           a.stop ? note('오래 거래되지 않아 변동성·낙폭·베타를 내지 않습니다. 멈추기 전의 값은 지금의 위험을 말해 주지 않습니다.') : [
@@ -110,6 +111,7 @@ export default {
 
     put(el.news, () => fill(el.news, async () => {
       const a = await full(), L = a.newsLens; if (a.stop) return null;
+      if (a.newsUnavailable) return card('최근 뉴스', note('웹 체험판은 뉴스를 제공하지 않아 확인 대상에서 제외했습니다.'));
       if (!L) return card('최근 뉴스', note(`뉴스를 받지 못했습니다: ${a.errors.news || '사유 모름'}`));
       const rows = [...L.rows].sort((x, y) => (y.t || 0) - (x.t || 0)).slice(0, 40);
       const mark = (r) => (r.tone === null ? h('span', { class: 'mark-na', title: '읽지 못하는 언어라 세지 않음' }, '?') : r.tone > 0 ? h('i', { class: 'tri up', title: '제목에 긍정 낱말' }, '▲') : r.tone < 0 ? h('i', { class: 'tri down', title: '제목에 부정 낱말' }, '▼') : h('span', { class: 'mark-na', title: '중립' }, '–'));
