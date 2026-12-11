@@ -147,9 +147,12 @@ const app = async () => {
   // 점선 밑줄이 있는 이름표: 정렬되는 머리글은 손가락으로 눌렀을 때만 풀이를 보여 준다
   const th = new El('th'); th.className = 'sortable'; th.title = '풀이 글'; th.append(text('꼬리표 ↓')); const tap = (pointerType) => { byId.toasts.childNodes = []; document.dispatchEvent(new Ev('pointerdown', { pointerType })); document.dispatchEvent(new Ev('click', { target: { closest: (s) => (/\.tbl th\[title\](,|$)/.test(s) ? th : null) } })); return byId.toasts.textContent; };
   eq('정렬되는 머리글의 풀이', [tap('mouse'), tap('touch')], ['', '꼬리표: 풀이 글']);
-  // 좁은 화면의 메뉴는 지금 보기를 보여 주게 밀린다
-  const nav = $('nav'), box = (left, width) => () => ({ left, right: left + width, top: 0, bottom: 30, width, height: 30 }); nav.scrollWidth = 1400; nav.clientWidth = 300; nav.getBoundingClientRect = box(0, 300); const menu = nav.childNodes.filter((x) => x.tagName === 'A'); menu.forEach((a, i) => { a.getBoundingClientRect = box(i * 90, 80); });
-  const at = menu.findIndex((a) => a.textContent === 'AI 내보내기'); location.hash = '#/export/AAPL'; await flush(60); eq('메뉴가 지금 보기를 가운데로 밂', nav.scrollLeft, at * 90 - 110);
+  // 한 벌의 링크를 화면 크기에 따라 기본 세 보기와 전체 메뉴로 쓴다.
+  const nav = $('nav'), menuButton = nav.all((x) => x.tagName === 'BUTTON')[0], extra = byId['other-views'];
+  eq('기본 세 보기와 나머지 열네 보기', [nav.children.filter((x) => x.tagName === 'A').map((x) => x.textContent), extra.all((x) => x.tagName === 'A').length], [['한눈에', '차트', '종합 판단'], 14]);
+  menuButton.dispatchEvent(new Ev('click')); eq('전체 보기 펼침 상태를 읽을 수 있음', [menuButton.getAttribute('aria-expanded'), nav.dataset.expanded, menuButton.getAttribute('aria-controls')], ['true', 'true', extra.id]);
+  nav.dispatchEvent(new Ev('keydown', { key: 'Escape' })); eq('Esc로 접으면 전체 보기로 초점 복귀', [nav.dataset.expanded, document.activeElement === menuButton], ['false', true]);
+  menuButton.dispatchEvent(new Ev('click')); location.hash = '#/export/AAPL'; await flush(60); eq('다른 보기로 가면 메뉴를 닫고 현재 보기 이름을 알림', [nav.dataset.expanded, menuButton.getAttribute('aria-label')], ['false', '전체 보기, 현재 AI 내보내기']);
   await advance(10); check('봉 간격의 이름은 붙여 씀', /일봉/.test(main.textContent) && !/[일주월분] 봉/.test(main.textContent), main.textContent.slice(0, 300));
   check('내보낼 글에 조사를 잘못 붙이지 않음', main.textContent.includes('제가 보는 종목은 애플(AAPL)이고,'));
   // 한눈에: 호가 답이 늦으면 다음 차례를 건너뛴다

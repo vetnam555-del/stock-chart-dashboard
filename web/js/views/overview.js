@@ -52,11 +52,21 @@ export default {
     const fresh = freshLine(() => { refetch(sym); for (const x of [A, E, C, V, sp]) x.drop(); return Promise.all(redo.map((f) => f())); }), put = (box, producer) => { const go = () => fill(box, producer); redo.push(() => keepOpen(box, go)); go(); };
     const el = Object.fromEntries(['debate', 'chart', 'movers', 'heat', 'bt', 'val', 'risk', 'pf', 'ob'].map((k) => [k, h('div', { class: 'col' })]));
     let chart = null, alive = true, obTimer = null;
-    root.append(h('div', { class: 'view-h' }, h('h2', null, '한눈에'), h('span', { class: 'sub' }, `${symbolTitle(S)} · 관심 종목 요약. 칸 오른쪽의 '자세히'를 누르면 해당 보기로 갑니다. `, h('a', { href: `#/guide/${encodeURIComponent(S.symbol)}/terms` }, '용어 풀이')), fresh.el),
-      h('div', { class: 'grid g3' },
-        panel('강세·약세 근거', 'verdict', el.debate, '규칙으로 모은 근거'), panel('가격', 'chart', el.chart), panel('관심 종목 움직임', 'scanner', el.movers, '마지막 거래일 등락 큰 순'),
+    const narrow = globalThis.matchMedia?.('(max-width: 720px)'), mode = () => narrow?.matches ? 'small' : 'wide';
+    const rowState = { small: false, wide: true }; let detailRows;
+    const foldRows = (items) => {
+      const d = h('details', { class: 'overview-evidence', open: rowState[mode()] }, h('summary', null, '개별 근거 보기'), h('div', { class: 'ev' }, items));
+      d.addEventListener('toggle', () => { if (d === detailRows) rowState[mode()] = d.open; }); detailRows = d; return d;
+    };
+    const priceCard = panel('가격', 'chart', el.chart), scoreCard = panel('강세·약세 근거', 'verdict', el.debate, '규칙으로 모은 근거');
+    const grid = h('div', { class: 'grid g3' },
+        scoreCard, priceCard, panel('관심 종목 움직임', 'scanner', el.movers, '마지막 거래일 등락 큰 순'),
         panel('히트맵', 'heatmap', el.heat, '관심 종목 하루 등락(마지막 거래일)'), panel('전략 백테스트', 'backtest', el.bt, [term('EMA 눌림목'), ', 일봉 5년']), panel('가치평가(DCF)', 'valuation', el.val),
-        panel('성과·위험', 'performance', el.risk, '앞으로 1년 모의 범위'), panel('포트폴리오 배분', 'portfolio', el.pf), panel('호가(BTC/USDT)', 'orderbook', el.ob, '바이낸스 · 모의 전용')));
+        panel('성과·위험', 'performance', el.risk, '앞으로 1년 모의 범위'), panel('포트폴리오 배분', 'portfolio', el.pf), panel('호가(BTC/USDT)', 'orderbook', el.ob, '바이낸스 · 모의 전용'));
+    // DOM 순서까지 바꿔서 휴대폰에서 읽거나 Tab으로 옮길 때도 가격이 먼저 온다. 차트 인스턴스는 유지한다.
+    const arrange = () => { const first = narrow?.matches ? priceCard : scoreCard; if (grid.firstChild !== first) grid.insertBefore(first, grid.firstChild); if (detailRows) detailRows.open = rowState[mode()]; };
+    arrange(); narrow?.addEventListener('change', arrange);
+    root.append(h('div', { class: 'view-h' }, h('h2', null, '한눈에'), h('span', { class: 'sub' }, symbolTitle(S), h('span', { class: 'overview-help' }, ` · 관심 종목 요약. 칸 오른쪽의 '자세히'를 누르면 해당 보기로 갑니다.`), ' ', h('a', { href: `#/guide/${encodeURIComponent(S.symbol)}/terms` }, '용어 풀이')), fresh.el), grid);
 
     // 가격 차트
     const drawChart = async () => {
@@ -70,7 +80,7 @@ export default {
 
     // 칸마다 필요한 단계까지만 기다린다: 백테스트·위험은 시세, 가치평가는 재무, 근거는 뉴스까지(뉴스만 늦으면 나머지로 먼저 그린다)
     const drawDebate = () => fillEvidence(el.debate, A, E, (a) => { const d = a.debate; return [isNum(d.bullShare) ? splitBar(d.bullShare) : null, h('div', { class: 'row' }, h('b', null, d.verdict), h('span', { class: 'muted' }, `근거 ${d.known}개(전체 ${d.total}개 중) · 자료 충실도 ${fmt.pct(d.coverage, 0)}`)), debateNotes(a).map((x) => warn(x)),
-      h('div', { class: 'pill-list' }, d.byLens.map(lensTag)), h('div', { class: 'ev' }, [...d.bull.slice(0, 3), ...d.bear.slice(0, 3)].map(evidenceRow)), barNote(a) ? note(barNote(a)) : null,
+      h('div', { class: 'pill-list' }, d.byLens.map(lensTag)), foldRows([...d.bull.slice(0, 3), ...d.bear.slice(0, 3)].map(evidenceRow)), barNote(a) ? note(barNote(a)) : null,
       Object.keys(a.errors).length ? note(`빠진 자료: ${Object.entries(a.errors).map(([k, v]) => `${{ fund: '재무', news: '뉴스', bench: '비교 지수', vix: 'VIX' }[k] || k}(${v})`).join(' · ')}`) : null]; });
     redo.push(() => keepOpen(el.debate, drawDebate)); drawDebate();
 
@@ -126,6 +136,6 @@ export default {
     catch (e) { if (alive) mount(el.ob, note(`호가를 받지 못했습니다: ${e.message}. 3초마다 다시 시도합니다.`)); }
     finally { obBusy = false; } };
     drawOb(); obTimer = setInterval(() => { if (document.visibilityState === 'visible') drawOb(); }, 3000);
-    return () => { alive = false; clearInterval(obTimer); fresh.stop(); if (chart) chart.destroy(); };
+    return () => { alive = false; narrow?.removeEventListener('change', arrange); clearInterval(obTimer); fresh.stop(); if (chart) chart.destroy(); };
   },
 };

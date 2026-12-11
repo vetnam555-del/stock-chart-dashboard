@@ -1,5 +1,6 @@
 // 앱 뼈대: 종목 찾기, 봉 간격·기간, 테마, 보기 전환. 주소는 #/보기/종목 꼴이다(예: #/chart/NVDA).
 import { h, $, mount, fmt, chg, store, select, segmented, errorBox, loading, toast } from './ui/dom.js';
+import { buildViewNav } from './ui/viewnav.js';
 import { getBars, searchSymbols, getStatus, normalizeSymbol, isKrCode, isPartial, marketOf, marketName, benchmarkFor, UNIT_NAME, liveNote, INTERVALS, RANGES, DEFAULT_RANGE, RANGE_LABEL, DEFAULT_WATCH } from './data/api.js';
 
 export const VIEWS = [
@@ -217,11 +218,12 @@ function setupSearch() {
 }
 
 // ---------------------------------------------------------------- 보기 전환
-const links = new Map();
+const links = new Map(); let navMenu;
 const badge = (n, text, cls = '') => h('span', { class: `nav-badge ${cls}`, title: text }, h('span', { class: 'sr' }, ` ${text} `), String(n));
 function drawNav() {
   const nav = $('#nav');
-  if (!links.size) mount(nav, VIEWS.map((v) => { if (!v) return h('span', { class: 'nav-sep' }); const b = h('span'), a = h('a', null, v[1], b); links.set(v[0], { a, b }); return a; }));
+  if (!navMenu) navMenu = buildViewNav(nav, VIEWS, links);
+  navMenu.select(state.view, VIEW_NAME[state.view]);
   // 전략 모의 운용이 돌고 있으면 백테스트 옆에, 걸어 둔 조건 알림과 아직 보지 않은 알림은 브리핑·스캐너 옆에 개수를 붙인다(어느 보기에서든 보이게)
   aimLinks();
   const nPaper = paperLoop ? paperLoop.getRuns().length : 0, nAlert = alertLoop ? alertLoop.getAlerts().length : 0, nNew = unread(), nFill = unreadPaper();
@@ -234,9 +236,10 @@ function drawNav() {
 // 메뉴 밖에서 종목이 든 주소(아래쪽 줄, 안내 보기의 표)는 종목이 바뀔 때마다 고친다. 그대로 두면 누르는 순간 앞 종목으로 돌아간다
 const goHref = (where) => { const [view, part] = where.split(':'); return `#/${view}/${encodeURIComponent(state.symbol)}${part ? `/${part}` : ''}`; };
 const aimLinks = () => { for (const a of document.querySelectorAll('a[data-go]')) a.setAttribute('href', goHref(a.dataset.go)); };
-// 좁은 화면에서 옆으로 긴 메뉴가 지금 보기를 보여 주게 민다
+// 스크롤되는 메뉴 안에서 현재 링크를 보이게 한다. 접혀서 보이지 않는 링크로는 움직이지 않는다.
 function showCurrentLink() {
   const nav = $('#nav'), a = links.get(state.view).a, n = nav.getBoundingClientRect(), r = a.getBoundingClientRect();
+  if (!r.width || !r.height) return;
   if (nav.scrollWidth > nav.clientWidth && (r.left < n.left || r.right > n.right)) nav.scrollLeft += r.left - n.left - (n.width - r.width) / 2;
   if (nav.scrollHeight > nav.clientHeight && (r.top < n.top || r.bottom > n.bottom)) nav.scrollTop += r.top - n.top - (n.height - r.height) / 2;
 }
