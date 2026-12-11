@@ -9,9 +9,19 @@ OUT = os.path.abspath(sys.argv[1]); LIVE = sys.argv[2] if len(sys.argv) > 2 else
 assert not os.path.exists(OUT), "이미 있는 폴더입니다: " + OUT
 shutil.copytree(os.path.join(ROOT, "web"), OUT, ignore=shutil.ignore_patterns(".DS_Store"))
 os.makedirs(os.path.join(OUT, "demo", "data")); shutil.copy(os.path.join(HERE, "server.js"), os.path.join(OUT, "demo", "server.js"))
+# --snapshots 는 이미 배포된 공식 통계 파일 4개만 재사용한다. 받은 시각과 기준일을 고치지 않는다.
+# 사용: demo/build.py OUT --snapshots path/to/gh-pages/demo/data
+snapshot_dir = sys.argv[3] if len(sys.argv) == 4 and sys.argv[2] == "--snapshots" else None
+if len(sys.argv) > 2 and sys.argv[2] == "--snapshots" and not snapshot_dir:
+    raise SystemExit("--snapshots 다음에 기존 공식 통계 폴더를 지정하세요")
 for name in ("macro/us", "macro/world", "macro/growth", "macro/yields"):
-    j = json.load(urllib.request.urlopen("%s/api/%s" % (LIVE, name), timeout=120)); assert not j.get("error") and not j.get("stale") and not j.get("errors"), (name, j.get("errors"))
-    with open(os.path.join(OUT, "demo", "data", {"macro/yields": "yields"}.get(name, name.replace("/", "_")) + ".json"), "w", encoding="utf-8") as f: json.dump(j, f, ensure_ascii=False, separators=(",", ":"))
+    fname = {"macro/yields": "yields"}.get(name, name.replace("/", "_")) + ".json"
+    if snapshot_dir:
+        with open(os.path.join(snapshot_dir, fname), encoding="utf-8") as f: j = json.load(f)
+    else:
+        j = json.load(urllib.request.urlopen("%s/api/%s" % (LIVE, name), timeout=120))
+    assert isinstance(j, dict) and j.get("source") and j.get("fetchedAt") and not any(j.get(k) for k in ("error", "errors", "stale", "staleParts")), name
+    with open(os.path.join(OUT, "demo", "data", fname), "w", encoding="utf-8") as f: json.dump(j, f, ensure_ascii=False, separators=(",", ":"))
 
 
 def rd(p):
@@ -34,7 +44,7 @@ CSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; 
 sub("index.html", [
     ('<meta charset="utf-8">', '<meta charset="utf-8">\n<meta http-equiv="Content-Security-Policy" content="%s">\n<meta name="description" content="브라우저에서 바로 써 보는 주식·가상자산 차트 분석 대시보드. 가상자산은 실제 시세, 주식은 지어낸 예시 값입니다.">' % CSP),
     ('찾기: 삼성전자 차트, NVDA 백테스트"', '찾기: 비트코인 차트, ETH 백테스트"'),
-    ('<header class="top">', '<p class="trial" role="note"><b>웹 체험판</b> 가상자산은 바이낸스·빗썸의 <b>실제 시세</b>입니다. 이름에 \'예시\'가 붙은 회사·지수·ETF·선물은 <b>지어낸 값</b>입니다. <a href="%s" target="_blank" rel="noopener">실제 주식 시세로 쓰려면 내려받기</a></p>\n<header class="top">' % REPO),
+    ('<header class="top">', '<p class="trial" role="note"><b>웹 체험판</b> 가상자산은 바이낸스·빗썸의 <b>실제 시세</b>입니다. 이름에 \'예시\'가 붙은 회사·지수·ETF·선물은 <b>지어낸 값</b>입니다. <a id="stock-start" href="stocks.html">실제 주식 분석</a> · <a href="csv.html">내 일봉 CSV</a></p>\n<header class="top">'),
     ('<script type="module" src="js/app.js"></script>', '<script type="module" src="demo/server.js"></script>\n<script type="module" src="js/app.js"></script>'),
 ])
 wr("css/style.css", rd("css/style.css") + "\n/* 웹 체험판 알림 줄 */\n.trial { padding: 6px 14px; background: var(--surface-3); border-bottom: 1px solid var(--border); font-size: 12px; }\n.trial a { font-weight: 600; text-underline-offset: 2px; }\n")
@@ -74,7 +84,7 @@ LINE = {
     "js/views/heatmap.js": [("(미국 상장 종목은 체험판 자료, 한국 종목은 체험판 자료에서 받은 값. ETF는 펀드의 규모)", "(예시 종목의 시가총액도 지어낸 값)")],
     "js/views/export.js": [("체험판 자료(비공식 공개 자료)", "웹 체험판(가상자산은 바이낸스·빗썸의 실제 시세, 예시 종목은 지어낸 값)")],
     "js/lib/report.js": [("자료: 체험판 자료, 체험판 자료, 구글 뉴스(모두 비공식 공개 자료). 시세는 거래소에 따라 15~20분 늦을 수 있고, 장중의 값은 장이 끝나기 전에 바뀝니다.", "자료: 웹 체험판. 가상자산은 바이낸스·빗썸의 실제 시세이고, 이름에 예시가 붙은 종목과 지수는 지어낸 값입니다.")],
-    "js/views/macro.js": [("title: 'VIX 1년 추이', series: [{ name: 'VIX'", "title: '변동성 지수(예시) 1년 추이', series: [{ name: '변동성 지수(예시)'"), ("변동성 지수(VIX)'", "변동성 지수(예시)'"), ("지수·선물 시세는 거래소에 따라 15~20분 넘게 늦을 수 있고, 장이 닫힌 시장은 마지막 종가입니다.", "지수와 선물은 지어낸 예시 값입니다. 환율은 유럽중앙은행의 하루 한 번 기준환율, 금리는 이 페이지를 만든 날의 공식 통계입니다."), ("note('VIX는 S&P 500 옵션", "note('이 값은 예시 지수의 출렁임에서 지어낸 것입니다. 실제 VIX는 S&P 500 옵션"), ("name: '원유(WTI)'", "name: '원유(예시)'"), ("name: '천연가스'", "name: '천연가스(예시)'"), ("id: 'GC', name: '금'", "id: 'GC', name: '금(예시)'"), ("id: 'HG', name: '구리'", "id: 'HG', name: '구리(예시)'"), ("name: '옥수수'", "name: '옥수수(예시)'")],
+    "js/views/macro.js": [("title: 'VIX 1년 추이', series: [{ name: 'VIX'", "title: '변동성 지수(예시) 1년 추이', series: [{ name: '변동성 지수(예시)'"), ("변동성 지수(VIX)'", "변동성 지수(예시)'"), ("지수·선물 시세는 거래소에 따라 15~20분 넘게 늦을 수 있고, 장이 닫힌 시장은 마지막 종가입니다.", "지수와 선물은 지어낸 예시 값입니다. 환율은 유럽중앙은행의 하루 한 번 기준환율, 금리는 함께 저장한 공식 통계입니다. 항목마다 자료 기준일을 확인하세요."), ("note('VIX는 S&P 500 옵션", "note('이 값은 예시 지수의 출렁임에서 지어낸 것입니다. 실제 VIX는 S&P 500 옵션"), ("name: '원유(WTI)'", "name: '원유(예시)'"), ("name: '천연가스'", "name: '천연가스(예시)'"), ("id: 'GC', name: '금'", "id: 'GC', name: '금(예시)'"), ("id: 'HG', name: '구리'", "id: 'HG', name: '구리(예시)'"), ("name: '옥수수'", "name: '옥수수(예시)'")],
     "js/lib/analysis.js": [("재무제표(지어낸 예시 값)'", "재무제표(지어낸 예시 값)'")],
 }
 for d, _, fs in os.walk(os.path.join(OUT, "js")):
@@ -93,7 +103,7 @@ for d, _, fs in os.walk(os.path.join(OUT, "js")):
 assert not LINE, LINE.keys()
 # 체험판에 일부러 넣지 않은 자료는 오류 상자가 아니라 안내 글로 보여 준다
 sub("js/ui/dom.js", [("export const errorBox = (err, retry) => h(", "export const errorBox = (err, retry) => /웹 체험판에 넣지 않았습니다/.test(String((err && err.message) || err)) ? note(String((err && err.message) || err)) : h(")])
-sub("js/views/guide.js", [("const lines = (list) =>", "const TRIAL = '지금 보시는 것은 웹 체험판입니다. 아래 안내는 내려받아 쓰는 판을 기준으로 적은 것이라, 실제 주식 시세·뉴스·공시·경제 일정처럼 체험판에 없는 기능도 나옵니다. 체험판의 가상자산 시세는 바이낸스와 빗썸, 환율은 유럽중앙은행 기준환율, 금리와 경제 통계는 이 페이지를 만든 날의 공식 통계입니다.';\nconst lines = (list) =>"),
+sub("js/views/guide.js", [("const lines = (list) =>", "const TRIAL = '지금 보시는 것은 웹 체험판입니다. 아래 안내는 내려받아 쓰는 판을 기준으로 적은 것이라, 실제 주식 시세·뉴스·공시·경제 일정처럼 체험판에 없는 기능도 나옵니다. 체험판의 가상자산 시세는 바이낸스와 빗썸, 환율은 유럽중앙은행 기준환율, 금리와 경제 통계는 함께 저장한 공식 통계입니다. 항목마다 자료 기준일을 확인하세요.';\nconst lines = (list) =>"),
     ("'쓰는 법, 용어 풀이, 내 자료, 자료의 출처와 한계')),", "'쓰는 법, 용어 풀이, 내 자료, 자료의 출처와 한계')), note(TRIAL),")])
 open(os.path.join(OUT, ".nojekyll"), "w").close()
 print("만듦:", OUT)

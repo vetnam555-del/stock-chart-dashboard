@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="ko" data-theme="dark"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer"><title>실제 주식 분석 | 주식 차트 분석 대시보드</title>
+<link rel="stylesheet" href="css/style.css"><link rel="stylesheet" href="css/stockstart.css"><script src="js/boot.js"></script><script type="module" src="js/stockstart.js"></script>
+</head><body>
+<main class="stock-start">
+<nav aria-label="상위 페이지"><a href="./">주식 차트 분석 대시보드</a></nav>
+<h1>실제 주식 분석</h1>
+<p class="lead">국내·미국 주식의 시세는 내 컴퓨터에서 조회합니다. 증권사에서 받은 일봉 파일이 있다면 설치 없이 이 브라우저에서 분석할 수 있습니다.</p>
+<section aria-labelledby="local-head"><h2 id="local-head">설치판에서 시세 보기</h2>
+<p>대시보드를 실행한 컴퓨터에서 여세요. 관심 종목과 일지는 쓰던 브라우저와 주소에 그대로 남습니다.</p>
+<div id="request" hidden><p id="requested-text"></p><a id="requested-link" class="btn primary" href="http://127.0.0.1:8930/" rel="noreferrer">설치판에서 계속</a></div>
+<div class="starts"><a class="btn" href="http://127.0.0.1:8930/#/chart/005930.KS" rel="noreferrer">삼성전자 차트</a><a class="btn" href="http://127.0.0.1:8930/#/backtest/NVDA" rel="noreferrer">엔비디아 백테스트</a><a class="btn" href="http://127.0.0.1:8930/" rel="noreferrer">내 대시보드 열기</a></div>
+<details><summary>처음 설치하거나 주소가 열리지 않을 때</summary><ol><li><a href="https://github.com/vetnam555-del/stock-chart-dashboard#내려받아-열기" rel="noreferrer">GitHub 설치 안내</a>에서 ZIP을 내려받고 압축을 풉니다.</li><li>그 폴더에서 <code>python3 server.py --open</code>을 실행합니다. 맥에서는 <strong>대시보드 열기.command</strong>를 두 번 눌러도 됩니다.</li><li>기본 주소는 <code>http://127.0.0.1:8930/</code>입니다. 다른 번호가 뜨면 터미널에 표시된 주소를 사용하세요. 휴대폰에서 이 주소를 열어도 컴퓨터의 서버로 연결되지는 않습니다.</li></ol></details>
+</section>
+<section aria-labelledby="csv-head"><h2 id="csv-head">내 일봉 CSV 분석</h2><p>설치판 없이도 한 종목의 가격 추이와 전략 결과를 확인할 수 있습니다. 파일은 이 기기에서만 읽습니다. 파일의 마지막 날짜가 분석 기준이며, 현재가를 새로 조회하지 않습니다.</p><a class="btn" href="csv.html">CSV 분석 열기</a></section>
+<aside><h2>시세를 읽을 때</h2><p>거래소와 제공처에 따라 지연되거나 일부 값이 빠질 수 있습니다. 마지막 체결과 조회 시각을 구분해서 보세요. 주문 직전에는 증권사나 거래소의 가격과 호가를 확인하세요. 이 대시보드는 주문을 보내지 않습니다.</p></aside>
+</main></body></html>

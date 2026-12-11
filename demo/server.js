@@ -261,10 +261,17 @@ async function orderbook(ex, sym, limit) {
 const clean = (s) => String(s || '').toUpperCase().replace(/\s+/g, '');
 export function search(q) {
   const k = clean(q), out = []; if (!k) return { items: [], errors: [], partial: false };
-  for (const [c, name] of COINS) for (const [tail, what] of [['USD', ''], ['KRW', '(원화)']]) { const s = `${c}-${tail}`; if (s === 'LTC-KRW') continue; if (clean(name).includes(k) || s.includes(k) || k === `${c}USDT`) out.push({ symbol: s, name: name + what, exchange: tail === 'KRW' ? '빗썸 실시간' : '바이낸스 실시간', type: 'CRYPTOCURRENCY', via: '체험판' }); }
+  // 표기한 거래쌍만 돌려준다. BTCUSDT 검색에 빗썸 BTC/KRW가 같이 나오지 않게 한다.
+  const pair = /^([A-Z0-9]{2,12})[-/]?(USDT|USDC|KRW|USD|EUR|BTC|ETH)$/.exec(k), won = /^KRW-([A-Z0-9]{2,12})$/.exec(k);
+  const base = won ? won[1] : pair && pair[1], unit = won ? 'KRW' : pair && pair[2];
+  if (base && COIN[base] && base !== unit && !(base === 'LTC' && unit === 'KRW')) return { items: [{ symbol: base + '-' + (unit === 'USDT' || unit === 'USD' ? 'USD' : unit), name: COIN[base] + (unit === 'KRW' ? '(원화)' : ''), exchange: (unit === 'KRW' ? '빗썸 ' : '바이낸스 ') + base + '/' + (unit === 'USD' ? 'USDT' : unit), type: 'CRYPTOCURRENCY', via: '체험판' }], errors: [], partial: false };
+  for (const [c, name] of COINS) for (const [tail, what] of [['USD', ''], ['KRW', '(원화)']]) { const s = `${c}-${tail}`; if (s === 'LTC-KRW') continue; if (clean(name).includes(k) || s.includes(k)) out.push({ symbol: s, name: name + what, exchange: tail === 'KRW' ? '빗썸 원화 시세' : '바이낸스 USDT 시세', type: 'CRYPTOCURRENCY', via: '체험판' }); }
   for (const x of Object.values(T)) if (clean(x.name).includes(k) || x.sym.includes(k) || (x.sector && clean(x.sector).includes(k))) out.push({ symbol: x.sym, name: x.name, exchange: '예시 값', type: x.type, via: '체험판' });
   if (!out.length && PAIR.test(k)) out.push({ symbol: k, name: k, exchange: '가상자산', type: 'CRYPTOCURRENCY', via: '체험판' });
-  return { items: out.sort((a, b) => (b.symbol === k) - (a.symbol === k)).slice(0, 12), errors: [], partial: false };
+  const fx = FX.exec(k), ref = !!YIELD[k] || k === 'DX-Y.NYB' || (fx && ECB.has(fx[1] || 'USD') && ECB.has(fx[2]) && (fx[1] || 'USD') !== fx[2]);
+  if (!out.length && (ref || futureOf(k))) out.push({ symbol: k, name: (YIELD[k] || [])[1] || k, exchange: ref ? '공식 기준 자료' : '예시 값', via: '체험판' });
+  const exampleTicker = !!T[k] && ['ETF', 'INDEX', 'FUTURE'].includes(T[k].type);
+  return { items: out.sort((a, b) => (b.symbol === k) - (a.symbol === k)).slice(0, 12), stockMissing: !out.length, exampleTicker, errors: [], partial: false };
 }
 
 const listOf = (market, currency, f) => { const rows = companies(f).map(row).sort((a, b) => b[5] - a[5]); return { market, currency, columns: COLS, rows, total: rows.length, dropped: 0, errors: {}, partial: false, marketStatus: 'CLOSE', source: '지어낸 예시 종목', fetchedAt: Math.floor(now()) }; };

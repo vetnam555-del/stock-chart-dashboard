@@ -1,5 +1,6 @@
 // 앱 뼈대: 종목 찾기, 봉 간격·기간, 테마, 보기 전환. 주소는 #/보기/종목 꼴이다(예: #/chart/NVDA).
 import { h, $, mount, fmt, chg, store, select, segmented, errorBox, loading, toast } from './ui/dom.js';
+import { stockEntryHref, readLocalFind } from './lib/stockentry.js';
 import { buildViewNav } from './ui/viewnav.js';
 import { quoteStamp } from './ui/quote.js';
 import { getBars, searchSymbols, getStatus, normalizeSymbol, isKrCode, isPartial, marketOf, marketName, benchmarkFor, UNIT_NAME, INTERVALS, RANGES, DEFAULT_RANGE, RANGE_LABEL, DEFAULT_WATCH } from './data/api.js';
@@ -110,9 +111,11 @@ function paintMissing(e) {
   mount($('#quote'), h('span', { class: 'q-name' }, state.name), state.name !== sym ? h('span', { class: 'q-sym' }, sym) : null,
     h('span', { class: 'q-time', title: e.message }, text),
     e.status === 404 ? h('button', { class: 'btn xs', type: 'button', onclick: () => findAgain(sym.replace(/[.=-].*$/, '') || sym) }, '이 기호로 찾기') : h('button', { class: 'btn xs', type: 'button', onclick: async () => { await loadQuote(); const b = $('#quote button'); if (b) b.focus(); } }, '다시 시도'),
+    stockHelp(sym, state.view) || h('a', { class: 'btn xs', href: 'csv.html' }, '내 일봉 CSV 분석'),
     back ? h('button', { class: 'btn xs ghost', type: 'button', onclick: () => ctx.setSymbol(back.symbol, back.name) }, `돌아가기: ${back.name}`) : null);
   drawTitle();
 }
+const stockHelp = (term, view) => $('#stock-start') ? h('a', { class: 'stock-help', href: stockEntryHref(term, view) }, '실제 주식 분석 열기') : null;
 function findAgain(text) { const q = $('#q'); q.value = text; q.focus(); q.dispatchEvent(new Event('input')); }
 
 // auto: 시간이 돼서 스스로 다시 받는 것. 못 받던 종목이면 안내와 단추를 그대로 둔 채 묻고, 까닭이 달라졌을 때만 고쳐 그린다(초점과 화면 읽기를 끊지 않게)
@@ -171,27 +174,30 @@ function splitSearch(text) {
 }
 function setupSearch() {
   const q = $('#q'), box = $('#results'), list = $('#results-list'), msg = $('#results-msg');
-  let items = [], sel = -1, token = 0, query = '', target = null, timer = null, pending = false, enter = false;
+  let items = [], sel = -1, token = 0, query = '', target = null, timer = null, pending = false, enter = false, stockMissing = false, exampleTicker = false;
   const draw = (text = '') => {
-    box.hidden = false; list.hidden = !items.length; mount(msg, text); msg.hidden = !text;
+    box.hidden = false; list.hidden = !items.length;
+    const help = (stockMissing || exampleTicker) && stockHelp(splitSearch(query).term, target || 'chart');
+    const reason = help ? (stockMissing ? '웹 체험판에 이 종목의 실제 시세가 없습니다.' : '이 기호는 웹 체험판에서 예시 값으로 표시합니다.') : text;
+    mount(msg, reason, help ? [' ', help] : null); msg.hidden = !reason;
     mount(list, items.map((it, i) => h('div', { class: i === sel ? 'opt on' : 'opt', role: 'option', id: `opt-${i}`, 'aria-selected': String(i === sel), onmousedown: (e) => { e.preventDefault(); if (!e.button) pick(it); } },
       h('span', { class: 'sym' }, it.symbol), h('span', { class: 'nm' }, it.name || ''), h('span', { class: 'ex' }, target ? `${VIEW_NAME[target]} 열기` : [it.exchange, KIND[it.type] || it.type].filter(Boolean).join(' · ')))));
     q.setAttribute('aria-expanded', String(items.length > 0)); if (sel >= 0) q.setAttribute('aria-activedescendant', `opt-${sel}`); else q.removeAttribute('aria-activedescendant');
     const on = sel >= 0 ? list.children[sel] : null; if (on && on.scrollIntoView) on.scrollIntoView({ block: 'nearest' });
   };
   // 기다리던 것까지 모두 그만두고 닫는다
-  const stop = () => { token++; clearTimeout(timer); items = []; sel = -1; query = ''; target = null; pending = false; enter = false; box.hidden = true; q.setAttribute('aria-expanded', 'false'); q.removeAttribute('aria-activedescendant'); };
+  const stop = () => { token++; clearTimeout(timer); items = []; sel = -1; query = ''; target = null; pending = false; enter = false; stockMissing = false; exampleTicker = false; box.hidden = true; q.setAttribute('aria-expanded', 'false'); q.removeAttribute('aria-activedescendant'); };
   const pick = (it) => { const view = target; stop(); q.value = ''; q.blur(); if (view) ctx.go(view, it.symbol, it.name); else ctx.setSymbol(it.symbol, it.name); };
   const rawOf = (text) => { const raw = normalizeSymbol(text); return SYMBOL_OK.test(raw) && !isKrCode(raw) ? raw : null; };
   // 고른 결과를 연다. 고른 것이 없으면 적은 말을 기호로 보고 연다(여섯 자리 숫자만으로는 시장을 알 수 없어 열지 않는다)
-  const open = () => { if (items[sel]) { pick(items[sel]); return; } if (target) return; const raw = rawOf(query); if (raw) pick({ symbol: raw }); };
+  const open = () => { if (items[sel]) { pick(items[sel]); return; } if (target || stockMissing) return; const raw = rawOf(query); if (raw) pick({ symbol: raw }); };
   const run = async () => {
     const { term: text } = splitSearch(query), my = ++token; clearTimeout(timer);
     // 'brk.b'처럼 점으로 적은 주식 종류는 야후 표기(BRK-B)로 바꿔 찾는다. 적은 그대로 찾으면 그 주식은 없고 이름이 비슷한 펀드와 옵션만 온다
     const raw = normalizeSymbol(text), share = raw !== text.toUpperCase();
     try {
       const r = await searchSymbols(share ? raw : text); if (my !== token) return;
-      items = Array.isArray(r.items) ? r.items : []; pending = false;
+      items = Array.isArray(r.items) ? r.items : []; pending = false; stockMissing = r.stockMissing === true; exampleTicker = r.exampleTicker === true;
       // 똑같은 기호가 있으면 그것을, 없으면 첫 결과를 고른다. 옵션 계약은 스스로 고르지 않는다
       sel = items.findIndex((it) => it.symbol === raw); if (sel < 0 && !share) sel = items.findIndex((it) => it.type !== 'OPTION');
       if (enter) { enter = false; open(); if (my !== token) return; }
@@ -215,7 +221,8 @@ function setupSearch() {
     else if (e.key === 'Enter') { changed(); if (!query) return; if (!pending) open(); else if (!enter) { enter = true; draw('찾는 중… 결과가 오면 바로 엽니다'); run(); } }
     else if (e.key === 'Escape') { stop(); q.blur(); }
   });
-  q.addEventListener('blur', stop);
+  q.addEventListener('blur', (e) => { if (!e.relatedTarget || !box.contains(e.relatedTarget)) stop(); });
+  box.addEventListener('focusout', (e) => { if (e.relatedTarget !== q && (!e.relatedTarget || !box.contains(e.relatedTarget))) stop(); });
   document.addEventListener('keydown', (e) => { const a = document.activeElement; if (e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey && !(a && (/INPUT|TEXTAREA|SELECT/.test(a.tagName) || a.isContentEditable))) { e.preventDefault(); q.focus(); } });
 }
 
@@ -299,6 +306,7 @@ function route(first = false) {
   state.view = r.view;
   if (symChanged || first) loadQuote();
   if (moved || symChanged) render({ moved, back, first }); else drawNav();
+  const find = !$('#stock-start') && readLocalFind(location.hash); if (find) findAgain(find);
   drawTitle();
 }
 
